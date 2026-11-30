@@ -55,7 +55,7 @@ public class StageNodeData
 /// Handles single-click selection, double-click stage deployment, and drag passthrough to the parent ScrollRect
 /// without duplicate Button.onClick firing.
 /// </summary>
-public class MapNodeClickAndDragHandler : MonoBehaviour, IPointerDownHandler, IPointerUpHandler, IBeginDragHandler, IDragHandler, IEndDragHandler, IScrollHandler
+public class MapNodeClickAndDragHandler : MonoBehaviour, IPointerDownHandler, IPointerUpHandler, IBeginDragHandler, IDragHandler, IEndDragHandler, IScrollHandler, ISubmitHandler
 {
     private StageMapManager mapManager;
     private ScrollRect parentScrollRect;
@@ -120,6 +120,17 @@ public class MapNodeClickAndDragHandler : MonoBehaviour, IPointerDownHandler, IP
     public void OnScroll(PointerEventData eventData)
     {
         if (parentScrollRect != null) parentScrollRect.OnScroll(eventData);
+    }
+
+    /// <summary>
+    /// Allows Gamepad (A/Cross) and Keyboard (Enter/Space) selection and deployment of StageMap nodes.
+    /// </summary>
+    public void OnSubmit(BaseEventData eventData)
+    {
+        if (mapManager != null)
+        {
+            mapManager.OnStageNodeClicked(nodeIndex, isDoubleClick: false);
+        }
     }
 }
 
@@ -246,8 +257,7 @@ public class StageMapManager : MonoBehaviour
     private void Start()
     {
         Time.timeScale = 1.0f;
-        Cursor.lockState = CursorLockMode.None;
-        Cursor.visible = true;
+        CursorFocusService.RefreshCursorState();
 
         var prog = GameProgressionManager.Instance;
         prog.LoadFromPrefs();
@@ -299,7 +309,9 @@ public class StageMapManager : MonoBehaviour
     private void Update()
     {
 #if ENABLE_INPUT_SYSTEM
-        if (Keyboard.current != null && Keyboard.current.escapeKey.wasPressedThisFrame)
+        bool toggleSettingsPressed = (Keyboard.current != null && Keyboard.current.escapeKey.wasPressedThisFrame)
+                                  || (Gamepad.current != null && Gamepad.current.startButton.wasPressedThisFrame);
+        if (toggleSettingsPressed)
         {
             if (settingsPanel != null)
             {
@@ -775,7 +787,13 @@ public class StageMapManager : MonoBehaviour
         if (settingsPanel != null)
         {
             settingsPanel.SetActive(true);
+            settingsPanel.transform.SetAsLastSibling();
             RefreshSettingsUI();
+            if (EventSystem.current != null)
+            {
+                GameObject first = closeSettingsButton != null ? closeSettingsButton.gameObject : (volumeSlider != null ? volumeSlider.gameObject : null);
+                if (first != null) EventSystem.current.SetSelectedGameObject(first);
+            }
         }
     }
 
@@ -784,6 +802,13 @@ public class StageMapManager : MonoBehaviour
         if (settingsPanel != null)
         {
             settingsPanel.SetActive(false);
+            if (EventSystem.current != null)
+            {
+                GameObject restore = deployStageButton != null && deployStageButton.interactable
+                    ? deployStageButton.gameObject
+                    : (backToLobbyButton != null ? backToLobbyButton.gameObject : null);
+                if (restore != null) EventSystem.current.SetSelectedGameObject(restore);
+            }
         }
     }
 
@@ -822,12 +847,32 @@ public class StageMapManager : MonoBehaviour
     private void RefreshSettingsUI()
     {
         var prog = GameProgressionManager.Instance;
+        if (prog == null) return;
+
+        if (volumeSlider != null)
+            volumeSlider.SetValueWithoutNotify(prog.MasterVolume);
+        if (sensitivitySlider != null)
+            sensitivitySlider.SetValueWithoutNotify(prog.MouseSensitivity);
+
         if (volumeValueText != null)
             volumeValueText.text = $"{Mathf.RoundToInt(prog.MasterVolume * 100f)}%";
         if (sensitivityValueText != null)
             sensitivityValueText.text = $"{prog.MouseSensitivity:F1}x";
         if (fullscreenStatusText != null)
             fullscreenStatusText.text = Screen.fullScreen ? "FULLSCREEN" : "WINDOWED";
+    }
+
+    private static string SafeFormat(string format, params object[] args)
+    {
+        if (string.IsNullOrEmpty(format)) return string.Empty;
+        try
+        {
+            return string.Format(format, args);
+        }
+        catch (System.FormatException)
+        {
+            return format;
+        }
     }
 
     // =========================================================================
@@ -934,7 +979,7 @@ public class StageMapManager : MonoBehaviour
             else if (!unlocked)
             {
                 string prevRank = GameProgressionManager.GetRankLetterForStage(Mathf.Max(0, currentSelectedNodeIndex - 1));
-                finalDetail += string.Format(lockedBadgeFormat, prevRank) + " ";
+                finalDetail += SafeFormat(lockedBadgeFormat, prevRank) + " ";
             }
             else if (showFirstClearBonusTag)
             {
@@ -947,7 +992,7 @@ public class StageMapManager : MonoBehaviour
                 {
                     int firstDust = prog.GetFirstClearStarDustBonusForStage(currentSelectedNodeIndex);
                     int firstCore = prog.GetFirstClearCoreBonusForStage(currentSelectedNodeIndex);
-                    finalDetail += string.Format(firstClearBadgeFormat, firstDust, firstCore) + " ";
+                    finalDetail += SafeFormat(firstClearBadgeFormat, firstDust, firstCore) + " ";
                 }
             }
 
@@ -957,7 +1002,7 @@ public class StageMapManager : MonoBehaviour
             // 3. Optional (Normal: X | Boss: Y) suffix for playable stages
             if (!comingSoon && showEnemyCountInDetail && !string.IsNullOrEmpty(enemyCountSuffixFormat))
             {
-                finalDetail += " " + string.Format(enemyCountSuffixFormat, selected.normalEnemyCount, selected.eliteBossCount);
+                finalDetail += " " + SafeFormat(enemyCountSuffixFormat, selected.normalEnemyCount, selected.eliteBossCount);
             }
 
             // 4. Optional STORY line
@@ -970,7 +1015,7 @@ public class StageMapManager : MonoBehaviour
                 if (!string.IsNullOrEmpty(story))
                 {
                     string formattedStory = !string.IsNullOrEmpty(storyLineColorFormat)
-                        ? string.Format(storyLineColorFormat, story)
+                        ? SafeFormat(storyLineColorFormat, story)
                         : story;
                     finalDetail += "\n" + formattedStory;
                 }

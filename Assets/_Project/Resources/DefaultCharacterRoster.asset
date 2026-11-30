@@ -1,0 +1,19 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: d932785d047ef46499139bab9214c338, type: 3}
+  m_Name: DefaultCharacterRoster
+  m_EditorClassIdentifier: Assembly-CSharp::CharacterRoster_SO
+  characters:
+  - {fileID: 11400000, guid: fd0d5468944d8bf4a9465c24d858cfd6, type: 2}
+  - {fileID: 11400000, guid: 40193ba42e35c4b469cfd634462fdab2, type: 2}
+  defaultPlayerShellPrefab: {fileID: 6583370036175810675, guid: 581511342c46ee04492bd0d9a7f73063, type: 3}
+  persistentCameraRigPrefab: {fileID: 8169018605315059888, guid: 2d3bf1f21b804c341bccc084ff5ed99a, type: 3}

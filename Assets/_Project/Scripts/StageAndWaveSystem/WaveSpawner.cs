@@ -1,6 +1,7 @@
 using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.AI;
 using TMPro;
 
 [System.Serializable]
@@ -32,6 +33,8 @@ public class WaveSpawner : MonoBehaviour
     [SerializeField] private GameObject elitePrefab;
 
     private GameObject gruntPrefab => NormalPrefab;
+    public GameObject NormalEnemyPrefab => NormalPrefab;
+    public GameObject EliteEnemyPrefab => elitePrefab;
 
     [Header("Spawn Locations (Uses Spawn Points or Optional Bounds)")]
     [SerializeField] private Transform[] spawnPoints;
@@ -59,11 +62,49 @@ public class WaveSpawner : MonoBehaviour
     [SerializeField] private TextMeshProUGUI waveText;
     [SerializeField] private GameObject victoryPanel;
 
-    private readonly List<GameObject> activeEnemies = new List<GameObject>();
+    private struct TrackedEnemy
+    {
+        public GameObject GameObject;
+        public EnemyController Controller;
+        public IDamageable Damageable;
+    }
+
+    private static readonly WaitForSeconds Wait025 = new WaitForSeconds(0.25f);
+    private static readonly WaitForSeconds Wait035 = new WaitForSeconds(0.35f);
+    private static readonly WaitForSeconds Wait050 = new WaitForSeconds(0.50f);
+    private static readonly WaitForSeconds Wait180 = new WaitForSeconds(1.80f);
+    private static readonly WaitForSeconds Wait220 = new WaitForSeconds(2.20f);
+
+    private readonly List<TrackedEnemy> activeEnemies = new List<TrackedEnemy>(16);
+    private PlayerHealth cachedPlayerHealth;
+    private float nextPlayerSearchTime;
     private bool isSpawningInProgress = false;
     private bool allQuotaSpawned = false;
     private bool isStageCleared = false;
     private int currentWaveIndex = 0;
+
+    private void OnEnable()
+    {
+        StagePlayerSpawner.OnPlayerSpawnedAndReady += BindPlayer;
+        if (StagePlayerSpawner.CurrentPlayer != null)
+        {
+            BindPlayer(StagePlayerSpawner.CurrentPlayer);
+        }
+    }
+
+    private void OnDisable()
+    {
+        StagePlayerSpawner.OnPlayerSpawnedAndReady -= BindPlayer;
+    }
+
+    /// <summary>
+    /// Zero-race direct player binding called immediately by StagePlayerSpawner.
+    /// </summary>
+    public void BindPlayer(GameObject player)
+    {
+        if (player == null) return;
+        player.TryGetComponent(out cachedPlayerHealth);
+    }
 
     private void Start()
     {
@@ -135,7 +176,7 @@ public class WaveSpawner : MonoBehaviour
                 waveText.text = $"{data.stageTitle}\n<size=24>{wave.waveName}</size>";
                 waveText.gameObject.SetActive(true);
             }
-            yield return new WaitForSeconds(1.8f);
+            yield return Wait180;
             if (waveText != null) waveText.gameObject.SetActive(false);
 
             GameObject meleeFab = wave.customMeleePrefab != null ? wave.customMeleePrefab : NormalPrefab;
@@ -145,26 +186,26 @@ public class WaveSpawner : MonoBehaviour
             for (int i = 0; i < wave.meleeMinionCount; i++)
             {
                 SpawnEnemyInArena(meleeFab, false);
-                yield return new WaitForSeconds(0.35f);
+                yield return Wait035;
             }
 
             for (int i = 0; i < wave.rangedMinionCount; i++)
             {
                 SpawnRangedMinionInArena(rangedFab);
-                yield return new WaitForSeconds(0.35f);
+                yield return Wait035;
             }
 
             for (int i = 0; i < wave.bossCount; i++)
             {
                 SpawnEnemyInArena(bossFab, true);
-                yield return new WaitForSeconds(0.5f);
+                yield return Wait050;
             }
 
             // Wait until every enemy in this wave is defeated before advancing to the next wave
             while (activeEnemies.Count > 0)
             {
                 CleanupDeadEnemies();
-                yield return new WaitForSeconds(0.25f);
+                yield return Wait025;
             }
         }
 
@@ -179,16 +220,56 @@ public class WaveSpawner : MonoBehaviour
         allQuotaSpawned = true;
     }
 
+    /// <summary>
+    /// Halts campaign wave spawning and permanently disables stage-clear progression for the current run
+    /// whenever the Unified Recording Director is activated on a combat stage (Editor / Dev Build only).
+    /// </summary>
+    public void SuppressCampaignSpawningForDirector()
+    {
+        StopAllCoroutines();
+        isSpawningInProgress = false;
+        allQuotaSpawned = false;
+        isStageCleared = false;
+        if (waveText != null)
+        {
+            waveText.gameObject.SetActive(false);
+        }
+    }
+
+    /// <summary>
+    /// Allows the Unified Recording Director to resume wave streaming for live action trailer capture
+    /// while Victory, Rewards, and PlayerPrefs saves remain permanently locked for the tainted session.
+    /// </summary>
+    public void ResumeCampaignSpawningForDirector()
+    {
+        if (isSpawningInProgress || ShowcaseSandboxController.IsDirectorWavesSuppressed) return;
+        BeginStageCombatFlow();
+    }
+
     private void SpawnRangedMinionInArena(GameObject prefab)
     {
-        if (prefab == null) return;
+        if (prefab == null || ShowcaseSandboxController.IsDirectorWavesSuppressed) return;
         Vector3 spawnPos = GetRandomSpawnPoint();
         GameObject enemy = Instantiate(prefab, spawnPos, Quaternion.identity);
-        if (enemy.TryGetComponent<EnemyController>(out var ec))
+        enemy.TryGetComponent<EnemyController>(out var ec);
+        SnapSpawnedEnemyToNavMesh(enemy, ec, spawnPos);
+        if (ec != null)
         {
             ec.ConfigureAsRangedMinion(10.5f);
         }
-        activeEnemies.Add(enemy);
+        TrackSpawnedEnemy(enemy, ec);
+    }
+
+    private void TrackSpawnedEnemy(GameObject enemy, EnemyController ec)
+    {
+        if (enemy == null) return;
+        enemy.TryGetComponent<IDamageable>(out var dmg);
+        activeEnemies.Add(new TrackedEnemy
+        {
+            GameObject = enemy,
+            Controller = ec,
+            Damageable = dmg
+        });
     }
 
     public void ApplyRankEnvironmentAndAtmosphere()
@@ -211,7 +292,7 @@ public class WaveSpawner : MonoBehaviour
 
         if (directionalLight == null)
         {
-            Light[] lights = FindObjectsByType<Light>(FindObjectsSortMode.None);
+            Light[] lights = FindObjectsByType<Light>();
             foreach (var l in lights)
             {
                 if (l != null && l.type == LightType.Directional)
@@ -259,14 +340,62 @@ public class WaveSpawner : MonoBehaviour
         RenderSettings.ambientLight = ambientColor;
     }
 
+    private static readonly RaycastHit[] EnemyGroundSnapHits = new RaycastHit[8];
+
+    private static Vector3 SnapSpawnPositionToFloor(Vector3 rawPos)
+    {
+        int mask = ~LayerMask.GetMask("Player", "Enemy", "Ignore Raycast", "UI");
+        Vector3 rayOrigin = new Vector3(rawPos.x, rawPos.y + 3.5f, rawPos.z);
+        int hits = Physics.RaycastNonAlloc(rayOrigin, Vector3.down, EnemyGroundSnapHits, 14f, mask, QueryTriggerInteraction.Ignore);
+        float closestDist = float.MaxValue;
+        Vector3 best = rawPos;
+        for (int i = 0; i < hits; i++)
+        {
+            RaycastHit h = EnemyGroundSnapHits[i];
+            if (h.collider == null) continue;
+            if (h.collider.CompareTag("Player") || h.collider.CompareTag("Enemy")) continue;
+            if (h.distance < closestDist)
+            {
+                closestDist = h.distance;
+                best = h.point;
+            }
+        }
+
+        if (NavMesh.SamplePosition(best, out NavMeshHit navHit, 12.0f, NavMesh.AllAreas))
+        {
+            return navHit.position;
+        }
+        return best;
+    }
+
+    private static void SnapSpawnedEnemyToNavMesh(GameObject enemy, EnemyController ec, Vector3 spawnPos)
+    {
+        if (enemy == null) return;
+
+        if (ec != null && ec.SnapToNavMeshImmediate(12.0f))
+        {
+            return;
+        }
+
+        if (enemy.TryGetComponent<NavMeshAgent>(out var agent) && agent.isActiveAndEnabled)
+        {
+            if (NavMesh.SamplePosition(spawnPos, out NavMeshHit navHit, 12.0f, NavMesh.AllAreas))
+            {
+                agent.Warp(navHit.position);
+            }
+        }
+    }
+
     public Vector3 GetRandomSpawnPoint()
     {
+        Vector3 rawPos;
         if (spawnPoints != null && spawnPoints.Length > 0)
         {
             Transform pt = spawnPoints[Random.Range(0, spawnPoints.Length)];
             if (pt != null)
             {
-                return pt.position + new Vector3(Random.Range(-1.0f, 1.0f), 0f, Random.Range(-1.0f, 1.0f));
+                rawPos = pt.position + new Vector3(Random.Range(-1.0f, 1.0f), 0f, Random.Range(-1.0f, 1.0f));
+                return SnapSpawnPositionToFloor(rawPos);
             }
         }
 
@@ -277,15 +406,19 @@ public class WaveSpawner : MonoBehaviour
             float marginZ = Mathf.Min(arenaInnerMargin, b.extents.z * 0.5f);
             float randomX = Random.Range(b.min.x + marginX, b.max.x - marginX);
             float randomZ = Random.Range(b.min.z + marginZ, b.max.z - marginZ);
-            return new Vector3(randomX, transform.position.y, randomZ);
+            rawPos = new Vector3(randomX, transform.position.y, randomZ);
+            return SnapSpawnPositionToFloor(rawPos);
         }
 
-        return transform.position + new Vector3(Random.Range(-3.0f, 3.0f), 0f, Random.Range(-3.0f, 3.0f));
+        rawPos = transform.position + new Vector3(Random.Range(-3.0f, 3.0f), 0f, Random.Range(-3.0f, 3.0f));
+        return SnapSpawnPositionToFloor(rawPos);
     }
 
     private void Update()
     {
+        if (ShowcaseSandboxController.IsSandboxModeActive) return;
         if (isStageCleared || (!isSpawningInProgress && !allQuotaSpawned)) return;
+        if (IsPlayerDeadOrEnding()) return;
 
         CleanupDeadEnemies();
 
@@ -296,15 +429,45 @@ public class WaveSpawner : MonoBehaviour
         }
     }
 
+    private bool IsPlayerDeadOrEnding()
+    {
+        if (BattleHUD.Instance != null && BattleHUD.Instance.IsDeathSequenceRunning) return true;
+        if (cachedPlayerHealth == null && Time.unscaledTime >= nextPlayerSearchTime)
+        {
+            nextPlayerSearchTime = Time.unscaledTime + 0.5f;
+            GameObject player = StagePlayerSpawner.CurrentPlayer != null
+                ? StagePlayerSpawner.CurrentPlayer
+                : GameObject.FindGameObjectWithTag("Player");
+            if (player != null) player.TryGetComponent(out cachedPlayerHealth);
+        }
+        return cachedPlayerHealth != null && cachedPlayerHealth.IsDead;
+    }
+
+    private static string SafeFormat(string format, params object[] args)
+    {
+        if (string.IsNullOrEmpty(format)) return string.Empty;
+        try
+        {
+            return string.Format(format, args);
+        }
+        catch (System.FormatException)
+        {
+            return format;
+        }
+    }
+
     private void CleanupDeadEnemies()
     {
-        activeEnemies.RemoveAll(enemy =>
+        for (int i = activeEnemies.Count - 1; i >= 0; i--)
         {
-            if (enemy == null || !enemy.activeInHierarchy) return true;
-            if (enemy.TryGetComponent<EnemyController>(out var controller) && controller.IsDead) return true;
-            if (enemy.TryGetComponent<IDamageable>(out var damageable) && damageable.CurrentHealth <= 0f) return true;
-            return false;
-        });
+            TrackedEnemy entry = activeEnemies[i];
+            if (entry.GameObject == null || !entry.GameObject.activeInHierarchy ||
+                (entry.Controller != null && entry.Controller.IsDead) ||
+                (entry.Damageable != null && entry.Damageable.CurrentHealth <= 0f))
+            {
+                activeEnemies.RemoveAt(i);
+            }
+        }
     }
 
     private IEnumerator ContinuousTrickleSpawnRoutine()
@@ -341,11 +504,11 @@ public class WaveSpawner : MonoBehaviour
         {
             int stageIdx = GameProgressionManager.Instance != null ? GameProgressionManager.Instance.SelectedStageIndex : 0;
             string storySub = GameProgressionManager.GetStoryLogForStage(stageIdx);
-            waveText.text = string.Format(GameTextMasterConfig.Action_StageStartBannerFormat, bannerTitle, storySub);
+            waveText.text = SafeFormat(GameTextMasterConfig.Action_StageStartBannerFormat, bannerTitle, storySub);
             waveText.gameObject.SetActive(true);
         }
 
-        yield return new WaitForSeconds(2.2f);
+        yield return Wait220;
 
         if (waveText != null)
             waveText.gameObject.SetActive(false);
@@ -363,7 +526,7 @@ public class WaveSpawner : MonoBehaviour
             }
             else
             {
-                yield return new WaitForSeconds(0.5f);
+                yield return Wait050;
             }
         }
 
@@ -373,9 +536,9 @@ public class WaveSpawner : MonoBehaviour
             string rankCode = GameProgressionManager.Instance != null
                 ? GameProgressionManager.GetRankLetterForStage(GameProgressionManager.Instance.SelectedStageIndex)
                 : GameTextMasterConfig.RankLetters[0];
-            waveText.text = string.Format(GameTextMasterConfig.Action_BossApproachingBannerFormat, rankCode);
+            waveText.text = SafeFormat(GameTextMasterConfig.Action_BossApproachingBannerFormat, rankCode);
             waveText.gameObject.SetActive(true);
-            yield return new WaitForSeconds(1.8f);
+            yield return Wait180;
             waveText.gameObject.SetActive(false);
         }
 
@@ -416,19 +579,19 @@ public class WaveSpawner : MonoBehaviour
             for (int i = 0; i < currentWave.NormalCount; i++)
             {
                 SpawnEnemyInArena(NormalPrefab, false);
-                yield return new WaitForSeconds(0.35f);
+                yield return Wait035;
             }
 
             for (int i = 0; i < currentWave.eliteCount; i++)
             {
                 SpawnEnemyInArena(elitePrefab != null ? elitePrefab : NormalPrefab, true);
-                yield return new WaitForSeconds(0.35f);
+                yield return Wait035;
             }
 
             while (activeEnemies.Count > 0)
             {
                 CleanupDeadEnemies();
-                yield return new WaitForSeconds(0.25f);
+                yield return Wait025;
             }
         }
 
@@ -438,24 +601,29 @@ public class WaveSpawner : MonoBehaviour
 
     private void SpawnEnemyInArena(GameObject prefab, bool isEliteBoss)
     {
-        if (prefab == null) return;
+        if (prefab == null || ShowcaseSandboxController.IsDirectorWavesSuppressed) return;
 
         Vector3 spawnPos = GetRandomSpawnPoint();
         GameObject enemy = Instantiate(prefab, spawnPos, Quaternion.identity);
 
-        if (isEliteBoss && enemy.TryGetComponent<EnemyController>(out var ec))
+        enemy.TryGetComponent<EnemyController>(out var ec);
+        SnapSpawnedEnemyToNavMesh(enemy, ec, spawnPos);
+        if (isEliteBoss && ec != null)
         {
             string rankCode = GameProgressionManager.Instance != null
                 ? GameProgressionManager.GetRankLetterForStage(GameProgressionManager.Instance.SelectedStageIndex)
                 : GameTextMasterConfig.RankLetters[0];
-            ec.ConfigureAsEliteOrBoss(true, string.Format(GameTextMasterConfig.Enemy_DefaultBossNameFormat, rankCode));
+            ec.ConfigureAsEliteOrBoss(true, SafeFormat(GameTextMasterConfig.Enemy_DefaultBossNameFormat, rankCode));
         }
 
-        activeEnemies.Add(enemy);
+        TrackSpawnedEnemy(enemy, ec);
     }
 
     private IEnumerator StageClearDelayRoutine()
     {
+        if (ShowcaseSandboxController.IsSandboxModeActive) yield break;
+        if (IsPlayerDeadOrEnding()) yield break;
+
         if (GameProgressionManager.Instance != null)
         {
             GameProgressionManager.Instance.MarkCurrentStageCleared();
@@ -466,7 +634,7 @@ public class WaveSpawner : MonoBehaviour
             var prog = GameProgressionManager.Instance;
             if (prog != null && prog.LastClearWasFirstTime)
             {
-                waveText.text = string.Format(GameTextMasterConfig.Action_StageClearFirstTimeBannerFormat, prog.LastFirstClearStarDustBonus, prog.LastFirstClearCoreBonus);
+                waveText.text = SafeFormat(GameTextMasterConfig.Action_StageClearFirstTimeBannerFormat, prog.LastFirstClearStarDustBonus, prog.LastFirstClearCoreBonus);
             }
             else
             {
@@ -475,17 +643,32 @@ public class WaveSpawner : MonoBehaviour
             waveText.gameObject.SetActive(true);
         }
 
-        Time.timeScale = 1.0f;
+        // Wait cleanly using scaled gameplay time (never clobber Pause timeScale=0 or Death slowmo!)
         yield return new WaitForSeconds(stageClearDelay);
+
+        // If Pause or VN opened during the clear delay, wait until gameplay resumes
+        while (CursorFocusService.IsPauseOpen || CursorFocusService.IsVNActive)
+        {
+            if (IsPlayerDeadOrEnding())
+            {
+                if (waveText != null) waveText.gameObject.SetActive(false);
+                yield break;
+            }
+            yield return null;
+        }
 
         if (waveText != null)
             waveText.gameObject.SetActive(false);
+
+        if (IsPlayerDeadOrEnding()) yield break;
 
         TriggerVictory();
     }
 
     private void TriggerVictory()
     {
+        if (ShowcaseSandboxController.IsSandboxModeActive) return;
+
         DialogueData_SO postVN = (stageDataAsset != null && stageDataAsset.postStageDialogue != null)
             ? stageDataAsset.postStageDialogue
             : fallbackPostStageDialogue;
@@ -502,6 +685,8 @@ public class WaveSpawner : MonoBehaviour
 
     private void ShowVictorySummaryUI()
     {
+        if (ShowcaseSandboxController.IsSandboxModeActive) return;
+
         if (BattleHUD.Instance != null)
         {
             BattleHUD.Instance.ShowVictoryScreen();
@@ -509,8 +694,7 @@ public class WaveSpawner : MonoBehaviour
         else if (victoryPanel != null)
         {
             victoryPanel.SetActive(true);
-            Cursor.lockState = CursorLockMode.None;
-            Cursor.visible = true;
+            CursorFocusService.SetEndScreenState(true);
         }
     }
 

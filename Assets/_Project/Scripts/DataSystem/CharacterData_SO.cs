@@ -66,6 +66,14 @@ public class CharacterData_SO : ScriptableObject
     [Tooltip("แพตเทิร์นสำหรับ Active Skill (ปุ่ม E / F) — รองรับทั้ง Projectile, Beam และ Area/Dash")]
     public CombatSkillPattern_SO activeSkillPattern;
 
+    [Header("5B. Modular Melee & Active Defense Profiles (Zero-GC Strategy Plug-Ins)")]
+    [Tooltip("Universal Melee Core combo profile (steps, gap-close lunge, speed, hit windows).")]
+    public MeleeCombatProfile_SO meleeProfile;
+    [Tooltip("Active Defense, Perfect Parry, Perfect Dodge, Counter-Attack & Anti-Gank Shockwave profile.")]
+    public DefenseProfile_SO defenseProfile;
+    [Tooltip("Optional plug-in Archetype Module SO (StrikerModule_SO, HeavyBruiserModule_SO, ParrySpecialistModule_SO).")]
+    public MeleeArchetypeModule_SO meleeArchetypeModule;
+
     [Header("6. Character VFX Setup (Legacy / Fallback Compatible)")]
     [Tooltip("ตาราง VFX Animation Event ประจำตัวละคร (ใช้กับ PlayVFX(\"Key\") ใน Animation Clip)")]
     public AnimVFXLibrary_SO animVFXLibrary;
@@ -75,6 +83,15 @@ public class CharacterData_SO : ScriptableObject
     public GameObject customMuzzleVFXPrefab;
     public GameObject customImpactVFXPrefab;
     public GameObject customActiveSkillVFXPrefab;
+
+    private void OnValidate()
+    {
+        baseMaxHP = Mathf.Max(10f, baseMaxHP);
+        baseATK = Mathf.Max(1f, baseATK);
+        moveSpeed = Mathf.Max(1.5f, moveSpeed);
+        attackCooldown = Mathf.Max(0.05f, attackCooldown);
+        skillCooldown = Mathf.Max(0.5f, skillCooldown);
+    }
 }
 
 /* ============================================================================
