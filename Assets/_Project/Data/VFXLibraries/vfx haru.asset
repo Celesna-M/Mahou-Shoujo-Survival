@@ -14,17 +14,47 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::AnimVFXLibrary_SO
   entries:
   - key: Skill_Charge
-    vfxPrefab: {fileID: 0}
+    vfxPrefab: {fileID: 3000487611303679844, guid: c1e9b4c0960b6b14fa338caee268642a, type: 3}
     fallbackEventType: 0
-    fallbackColor: {r: 0, g: 0, b: 0, a: 0}
+    fallbackColor: {r: 0.35, g: 0.85, b: 1, a: 1}
     anchor: 5
     customAnchorName: 
     rotationMode: 0
     followMode: 3
     localPositionOffset: {x: 0, y: 0, z: 0}
     localEulerOffset: {x: 0, y: 0, z: 0}
-    scale: 0
+    scale: 0.85
     snapToGround: 0
     overrideDuration: 0
     cancelOnInterrupt: 1
     replaceExistingWithSameKey: 1
+  - key: Skill_Release
+    vfxPrefab: {fileID: 8905603497275390351, guid: 28312f0dcea02bc4081d032ed9a16c0c, type: 3}
+    fallbackEventType: 0
+    fallbackColor: {r: 0.35, g: 0.85, b: 1, a: 1}
+    anchor: 0
+    customAnchorName: 
+    rotationMode: 0
+    followMode: 0
+    localPositionOffset: {x: 0, y: 0, z: 0}
+    localEulerOffset: {x: 0, y: 0, z: 0}
+    scale: 1.25
+    snapToGround: 0
+    overrideDuration: 0
+    cancelOnInterrupt: 0
+    replaceExistingWithSameKey: 0
+  - key: Slash_1
+    vfxPrefab: {fileID: 6777177059352860285, guid: a395d6dba7e4cff4da0db23df088b871, type: 3}
+    fallbackEventType: 1
+    fallbackColor: {r: 1, g: 0.85, b: 0.3, a: 1}
+    anchor: 1
+    customAnchorName: 
+    rotationMode: 0
+    followMode: 0
+    localPositionOffset: {x: 0, y: 0, z: 0}
+    localEulerOffset: {x: 0, y: 0, z: 0}
+    scale: 1
+    snapToGround: 0
+    overrideDuration: 0
+    cancelOnInterrupt: 1
+    replaceExistingWithSameKey: 0

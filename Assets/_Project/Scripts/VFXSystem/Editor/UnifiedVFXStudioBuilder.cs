@@ -239,12 +239,17 @@ namespace MahouShoujo.VFX.Editor
                     recipe.vfxName + "_Muzzle",
                     ringMesh, mainMat, recipe, trCharge, scaleAnim, velAnim, alphaAnim, hdrAnim, 14, addPooledComp);
 
-                // 2. Main Projectile / Beam
+                // 2. Main Projectile / Beam (zero startDelay so Beam fires immediately when spawned!)
+                TrackTimingData mainCoreTrack = trCore;
+                mainCoreTrack.startDelay = 0f;
+                TrackTimingData mainTrailTrack = trTrail;
+                mainTrailTrack.startDelay = 0f;
+
                 GameObject mainRoot = new GameObject(recipe.vfxName + "_Main");
                 mainRoot.transform.localScale = Vector3.one * Mathf.Max(0.2f, recipe.scale);
                 if (addPooledComp) mainRoot.AddComponent<PooledVFXInstance>();
-                AddMeshLayer(mainRoot, "Core_Shape", isBeam ? beamMesh : headMesh, mainMat, recipe, trCore, scaleAnim, alphaAnim, hdrAnim);
-                AddMeshLayer(mainRoot, "Secondary_TrailOrHelix", isBeam ? helixMesh : trailMesh, mainMat, recipe, trTrail, scaleAnim, alphaAnim, hdrAnim);
+                AddMeshLayer(mainRoot, "Core_Shape", isBeam ? beamMesh : headMesh, mainMat, recipe, mainCoreTrack, scaleAnim, alphaAnim, hdrAnim);
+                AddMeshLayer(mainRoot, "Secondary_TrailOrHelix", isBeam ? helixMesh : trailMesh, mainMat, recipe, mainTrailTrack, scaleAnim, alphaAnim, hdrAnim);
                 primaryResult = PrefabUtility.SaveAsPrefabAsset(mainRoot, targetPrefabDir + "/" + recipe.vfxName + "_Main.prefab");
                 UnityEngine.Object.DestroyImmediate(mainRoot);
 
@@ -459,6 +464,8 @@ namespace MahouShoujo.VFX.Editor
             if (m.HasProperty("_FresnelIntensity")) m.SetFloat("_FresnelIntensity", r.fresnelIntensity);
             if (m.HasProperty("_SrcBlend")) m.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
             if (m.HasProperty("_DstBlend")) m.SetFloat("_DstBlend", (float)(r.blendMode == "AlphaBlend" ? BlendMode.OneMinusSrcAlpha : BlendMode.One));
+            if (m.HasProperty("_SoftParticlesRange")) m.SetFloat("_SoftParticlesRange", 0.35f);
+            m.enableInstancing = true;
 
             EditorUtility.SetDirty(m);
             return m;
@@ -488,29 +495,48 @@ namespace MahouShoujo.VFX.Editor
             TrackTimingData tr, AnimationCurve scaleAnim, AnimationCurve velAnim, AnimationCurve alphaAnim, AnimationCurve hdrAnim,
             int sparks, bool addPooledComp)
         {
+            // Standalone Muzzle/Impact prefabs must be one-shot with 0 startDelay so they fire immediately on spawn!
+            bool isMuzzleOrImpact = objName.EndsWith("_Muzzle", StringComparison.OrdinalIgnoreCase)
+                                 || objName.EndsWith("_Impact", StringComparison.OrdinalIgnoreCase);
+            TrackTimingData localTrack = tr;
+            if (isMuzzleOrImpact) localTrack.startDelay = 0f;
+
             GameObject root = new GameObject(objName);
             root.transform.localScale = Vector3.one * Mathf.Max(0.2f, r.scale);
             if (addPooledComp) root.AddComponent<PooledVFXInstance>();
-            AddMeshLayer(root, "Primary_Mesh", mesh, mat, r, tr, scaleAnim, alphaAnim, hdrAnim);
-            if (sparks > 0) AddSparkLayer(root, "Sparks", mat, r, tr, velAnim, alphaAnim, sparks);
+            AddMeshLayer(root, "Primary_Mesh", mesh, mat, r, localTrack, scaleAnim, alphaAnim, hdrAnim, forceOneShot: isMuzzleOrImpact);
+            if (sparks > 0) AddSparkLayer(root, "Sparks", mat, r, localTrack, velAnim, alphaAnim, sparks, forceOneShot: isMuzzleOrImpact);
             PrefabUtility.SaveAsPrefabAsset(root, path);
             UnityEngine.Object.DestroyImmediate(root);
         }
 
         private static void AddMeshLayer(GameObject parent, string childName, Mesh mesh, Material mat, VFXStudioRecipe r,
-            TrackTimingData tr, AnimationCurve scaleAnim, AnimationCurve alphaAnim, AnimationCurve hdrAnim)
+            TrackTimingData tr, AnimationCurve scaleAnim, AnimationCurve alphaAnim, AnimationCurve hdrAnim, bool forceOneShot = false)
         {
             GameObject go = new GameObject(childName);
             go.transform.SetParent(parent.transform, false);
+
+            // Procedural meshes built along +X need -90 deg Y so forward = Unity +Z; muzzle ring needs +90 deg X
+            if (mesh != null)
+            {
+                string mn = mesh.name;
+                if (mn.Contains("BeamCylinder") || mn.Contains("BeamHelix") || mn.Contains("ProjectileHead") || mn.Contains("Slash") || mn.Contains("TrailRibbon"))
+                    go.transform.localRotation = Quaternion.Euler(0f, -90f, 0f);
+                else if (mn.Contains("Ring") && parent != null && parent.name.EndsWith("_Muzzle", StringComparison.OrdinalIgnoreCase))
+                    go.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
+            }
+
             ParticleSystem ps = go.AddComponent<ParticleSystem>();
 
             var main = ps.main;
-            main.duration = Mathf.Max(0.2f, r.totalDuration);
-            main.loop = r.loop;
-            main.startDelay = tr.startDelay;
+            main.duration = forceOneShot ? Mathf.Max(0.25f, tr.duration) : Mathf.Max(0.2f, r.totalDuration);
+            main.loop = !forceOneShot && r.loop;
+            main.startDelay = forceOneShot ? 0f : tr.startDelay;
             main.startLifetime = Mathf.Max(0.2f, tr.duration);
             main.startSpeed = 0f;
             main.startSize = 1f;
+            main.maxParticles = 4;
+            main.scalingMode = ParticleSystemScalingMode.Hierarchy;
             main.simulationSpace = ParticleSystemSimulationSpace.Local;
 
             var em = ps.emission;
@@ -558,21 +584,22 @@ namespace MahouShoujo.VFX.Editor
         }
 
         private static void AddSparkLayer(GameObject parent, string childName, Material mat, VFXStudioRecipe r,
-            TrackTimingData tr, AnimationCurve velAnim, AnimationCurve alphaAnim, int count)
+            TrackTimingData tr, AnimationCurve velAnim, AnimationCurve alphaAnim, int count, bool forceOneShot = false)
         {
             GameObject go = new GameObject(childName);
             go.transform.SetParent(parent.transform, false);
             ParticleSystem ps = go.AddComponent<ParticleSystem>();
 
             var main = ps.main;
-            main.duration = Mathf.Max(0.2f, r.totalDuration);
-            main.loop = r.loop;
-            main.startDelay = tr.startDelay;
-            main.startLifetime = new ParticleSystem.MinMaxCurve(tr.duration * 0.4f, tr.duration);
+            main.duration = forceOneShot ? Mathf.Max(0.25f, tr.duration) : Mathf.Max(0.2f, r.totalDuration);
+            main.loop = !forceOneShot && r.loop;
+            main.startDelay = forceOneShot ? 0f : tr.startDelay;
+            main.startLifetime = new ParticleSystem.MinMaxCurve(tr.duration * 0.35f, Mathf.Min(0.85f, tr.duration));
             main.startSpeed = new ParticleSystem.MinMaxCurve(2.0f, 4.5f);
             main.startSize = new ParticleSystem.MinMaxCurve(0.06f, 0.16f);
             main.startColor = r.coreColorHDR.ToColor();
-            main.maxParticles = Mathf.Max(32, count * 2);
+            main.scalingMode = ParticleSystemScalingMode.Hierarchy;
+            main.maxParticles = Mathf.Clamp(count * 2, 16, 128);
 
             var em = ps.emission;
             em.rateOverTime = 0f;
@@ -690,7 +717,7 @@ namespace MahouShoujo.VFX.Editor
         {
             int wired = 0;
 
-            UniversalVFXManager vfxMgr = UnityEngine.Object.FindFirstObjectByType<UniversalVFXManager>(FindObjectsInactive.Include);
+            UniversalVFXManager vfxMgr = UnityEngine.Object.FindAnyObjectByType<UniversalVFXManager>(FindObjectsInactive.Include);
             if (vfxMgr != null)
             {
                 Undo.RecordObject(vfxMgr, "Auto-Wire Lightning Prefabs to UniversalVFXManager");
@@ -703,7 +730,7 @@ namespace MahouShoujo.VFX.Editor
                 wired++;
             }
 
-            PlayerCombat combat = UnityEngine.Object.FindFirstObjectByType<PlayerCombat>(FindObjectsInactive.Include);
+            PlayerCombat combat = UnityEngine.Object.FindAnyObjectByType<PlayerCombat>(FindObjectsInactive.Include);
             if (combat != null && mainProj != null)
             {
                 Undo.RecordObject(combat, "Auto-Wire Lightning Projectile to PlayerCombat");
@@ -815,7 +842,8 @@ namespace MahouShoujo.VFX.Editor
             {
                 coreMeshObj = new GameObject("CoreSpearMesh");
                 coreMeshObj.transform.SetParent(coreRoot.transform, false);
-                coreMeshObj.transform.localScale = new Vector3(0.45f, 0.45f, 0.65f);
+                coreMeshObj.transform.localRotation = Quaternion.Euler(0f, -90f, 0f);
+                coreMeshObj.transform.localScale = new Vector3(0.65f, 0.45f, 0.45f);
                 coreMeshObj.AddComponent<MeshFilter>().sharedMesh = spearMesh;
                 var mr = coreMeshObj.AddComponent<MeshRenderer>();
                 mr.sharedMaterial = matCore;
@@ -1017,8 +1045,8 @@ namespace MahouShoujo.VFX.Editor
             string path, Texture2D mainTex, Texture2D noiseTex, Color coreHdr, Color edgeHdr,
             Vector4 scrollSpeed, float distortStrength, float dissolveScale, float tailFadePow)
         {
-            Shader sh = Shader.Find("MahouShoujo/VFX/LightningTrailURP")
-                     ?? Shader.Find("Universal Render Pipeline/Particles/Unlit");
+            Shader sh = Shader.Find("MahouShoujo/VFX/LightningTrailURP");
+            if (sh == null) sh = Shader.Find("Universal Render Pipeline/Particles/Unlit");
 
             Material mat = AssetDatabase.LoadAssetAtPath<Material>(path);
             if (mat == null)
@@ -1085,7 +1113,14 @@ namespace MahouShoujo.VFX.Editor
 
             Texture2D tex = generator();
             string outPath = TexturesFolder + "/" + texName + ".png";
-            File.WriteAllBytes(outPath, tex.EncodeToPNG());
+            try
+            {
+                File.WriteAllBytes(outPath, tex.EncodeToPNG());
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(tex);
+            }
             AssetDatabase.ImportAsset(outPath);
             if (AssetImporter.GetAtPath(outPath) is TextureImporter importer)
             {

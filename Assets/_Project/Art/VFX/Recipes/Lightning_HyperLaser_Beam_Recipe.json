@@ -7,15 +7,15 @@
   "totalDuration": 2.8,
   "loop": true,
   "coreColorHDR": {
-    "r": 0.0533,
-    "g": 0.1318,
-    "b": 0.4424,
+    "r": 2.8,
+    "g": 3.4,
+    "b": 4.4,
     "a": 1
   },
   "edgeColorHDR": {
-    "r": 0,
-    "g": 3.2941,
-    "b": 5,
+    "r": 0.12,
+    "g": 1.4,
+    "b": 4.5,
     "a": 1
   },
   "distortionStrength": 0.52,

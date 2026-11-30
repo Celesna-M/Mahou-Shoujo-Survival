@@ -1,17 +1,18 @@
-// Universal Stylized VFX Shader for Unity URP (SRP Batcher Compatible)
+// Universal Stylized VFX Shader for Unity 6 URP (SRP Batcher + GPU Instancing + Soft Particles)
 Shader "Custom/URP_StylizedVFX"
 {
     Properties
     {
         [MainTexture] _NoiseTex ("Procedural Noise / Rune Texture", 2D) = "white" {}
-        [HDR] _CoreColor ("Core HDR Color", Color) = (1.0, 0.95, 0.65, 1.0)
-        [HDR] _EdgeColor ("Edge HDR Color", Color) = (1.0, 0.25, 0.0, 1.0)
+        [HDR] _CoreColor ("Core HDR Color", Color) = (2.8, 3.4, 4.4, 1.0)
+        [HDR] _EdgeColor ("Edge HDR Color", Color) = (0.12, 1.4, 4.5, 1.0)
         _ScrollSpeed ("UV Scroll Speed (XY)", Vector) = (1.1, -0.9, 0, 0)
         _DistortionStrength ("Distortion Strength", Range(0.0, 1.0)) = 0.26
         _DissolveThreshold ("Erosion / Dissolve Threshold", Range(0.0, 1.0)) = 0.30
         _Sharpness ("Cel Sharpness", Range(0.05, 0.99)) = 0.86
         _FresnelPower ("Fresnel Rim Power", Range(0.5, 6.0)) = 2.4
         _FresnelIntensity ("Fresnel Rim Glow", Range(0.0, 3.0)) = 1.5
+        _SoftParticlesRange ("Soft Particles Depth Fade Range (0=Off)", Range(0.0, 3.0)) = 0.35
         [Enum(UnityEngine.Rendering.BlendMode)] _SrcBlend ("Src Blend", Float) = 5
         [Enum(UnityEngine.Rendering.BlendMode)] _DstBlend ("Dst Blend", Float) = 1
     }
@@ -31,7 +32,9 @@ Shader "Custom/URP_StylizedVFX"
             #pragma vertex vert
             #pragma fragment frag
             #pragma multi_compile_fog
+            #pragma multi_compile_instancing
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareDepthTexture.hlsl"
 
             struct Attributes
             {
@@ -39,6 +42,7 @@ Shader "Custom/URP_StylizedVFX"
                 float3 normalOS   : NORMAL;
                 float4 uv         : TEXCOORD0;
                 half4 color       : COLOR;
+                UNITY_VERTEX_INPUT_INSTANCE_ID
             };
 
             struct Varyings
@@ -49,6 +53,8 @@ Shader "Custom/URP_StylizedVFX"
                 float3 viewDirWS  : TEXCOORD2;
                 half4 color       : COLOR;
                 float fogCoord    : TEXCOORD3;
+                float4 screenPos  : TEXCOORD4;
+                UNITY_VERTEX_INPUT_INSTANCE_ID
             };
 
             TEXTURE2D(_NoiseTex);
@@ -64,11 +70,15 @@ Shader "Custom/URP_StylizedVFX"
                 float _Sharpness;
                 float _FresnelPower;
                 float _FresnelIntensity;
+                float _SoftParticlesRange;
             CBUFFER_END
 
             Varyings vert(Attributes IN)
             {
                 Varyings OUT;
+                UNITY_SETUP_INSTANCE_ID(IN);
+                UNITY_TRANSFER_INSTANCE_ID(IN, OUT);
+
                 VertexPositionInputs posInputs = GetVertexPositionInputs(IN.positionOS.xyz);
                 VertexNormalInputs normInputs = GetVertexNormalInputs(IN.normalOS);
                 OUT.positionCS = posInputs.positionCS;
@@ -79,11 +89,14 @@ Shader "Custom/URP_StylizedVFX"
                 OUT.viewDirWS = GetWorldSpaceNormalizeViewDir(posInputs.positionWS);
                 OUT.color = IN.color;
                 OUT.fogCoord = ComputeFogFactor(posInputs.positionCS.z);
+                OUT.screenPos = ComputeScreenPos(posInputs.positionCS);
                 return OUT;
             }
 
             half4 frag(Varyings IN) : SV_Target
             {
+                UNITY_SETUP_INSTANCE_ID(IN);
+
                 float2 uv1 = IN.uv.xy + _ScrollSpeed.xy * _Time.y;
                 float2 uv2 = IN.uv.xy * 1.6 - _ScrollSpeed.xy * _Time.y * 0.6;
                 float dSample = SAMPLE_TEXTURE2D(_NoiseTex, sampler_NoiseTex, uv2).r;
@@ -94,9 +107,8 @@ Shader "Custom/URP_StylizedVFX"
 
                 float hdrMult = IN.uv.w > 0.001 ? IN.uv.w : 1.0;
                 float dynDissolve = saturate(_DissolveThreshold + (1.0 - IN.color.a) * 0.65);
-                float feather = lerp(0.26, 0.014, _Sharpness);
+                float feather = lerp(0.26, 0.025, _Sharpness);
                 float alphaMask = smoothstep(dynDissolve, dynDissolve + feather, combined);
-                clip(alphaMask - 0.02);
 
                 float coreBand = smoothstep(dynDissolve + 0.15, dynDissolve + 0.15 + feather * 1.4, combined);
                 float edgeRim = smoothstep(dynDissolve, dynDissolve + feather * 2.2, combined) * (1.0 - coreBand);
@@ -105,14 +117,26 @@ Shader "Custom/URP_StylizedVFX"
                 float3 V = normalize(IN.viewDirWS);
                 float fresnel = pow(1.0 - saturate(abs(dot(N, V))), _FresnelPower) * _FresnelIntensity;
 
+                // Optional URP Soft Particles depth fade (zero hard seams on ground domes/rings)
+                float softFade = 1.0;
+                if (_SoftParticlesRange > 0.001)
+                {
+                    float2 screenUV = IN.screenPos.xy / max(IN.screenPos.w, 0.0001);
+                    float rawDepth = SampleSceneDepth(screenUV);
+                    float sceneEyeDepth = LinearEyeDepth(rawDepth, _ZBufferParams);
+                    float partEyeDepth = LinearEyeDepth(IN.positionCS.z, _ZBufferParams);
+                    softFade = saturate((sceneEyeDepth - partEyeDepth) / _SoftParticlesRange);
+                }
+
+                half finalAlpha = saturate(alphaMask * IN.color.a * softFade);
                 half3 finalColor = lerp(_EdgeColor.rgb, _CoreColor.rgb, coreBand) * hdrMult;
                 finalColor += _EdgeColor.rgb * hdrMult * (fresnel + edgeRim * 0.85);
                 finalColor *= IN.color.rgb;
-                finalColor = MixFog(finalColor, IN.fogCoord);
 
-                return half4(finalColor, alphaMask * IN.color.a);
+                return half4(finalColor, finalAlpha);
             }
             ENDHLSL
         }
     }
+    FallBack "Universal Render Pipeline/Particles/Unlit"
 }

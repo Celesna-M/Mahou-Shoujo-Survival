@@ -108,6 +108,12 @@ public class VFXAnchorRig : MonoBehaviour
     private static readonly RaycastHit[] GroundHitBuffer = new RaycastHit[12];
     private static int cachedDefaultGroundMask = 0;
 
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+    private static void ResetStatics()
+    {
+        cachedDefaultGroundMask = 0;
+    }
+
     private void Awake()
     {
         RefreshBoneAnchors();
@@ -336,7 +342,8 @@ public class VFXAnchorRig : MonoBehaviour
     public static Vector3 ResolvePosition(Transform owner, VFXSpawnAnchor anchor)
     {
         if (owner == null) return Vector3.zero;
-        VFXAnchorRig rig = owner.GetComponent<VFXAnchorRig>() ?? owner.GetComponentInParent<VFXAnchorRig>();
+        VFXAnchorRig rig = owner.GetComponent<VFXAnchorRig>();
+        if (rig == null) rig = owner.GetComponentInParent<VFXAnchorRig>();
         if (rig != null) return rig.GetAnchorPosition(anchor);
 
         switch (anchor)
@@ -352,7 +359,8 @@ public class VFXAnchorRig : MonoBehaviour
     public static Quaternion ResolveRotation(Transform owner, VFXSpawnAnchor anchor)
     {
         if (owner == null) return Quaternion.identity;
-        VFXAnchorRig rig = owner.GetComponent<VFXAnchorRig>() ?? owner.GetComponentInParent<VFXAnchorRig>();
+        VFXAnchorRig rig = owner.GetComponent<VFXAnchorRig>();
+        if (rig == null) rig = owner.GetComponentInParent<VFXAnchorRig>();
         if (rig != null) return rig.GetAnchorRotation(anchor);
 
         return GetFlatForwardRotation(owner);

@@ -71,8 +71,52 @@ public class UniversalVFXManager : MonoBehaviour
     private static Material sharedOuterLightningTrailMat;
     private static Material sharedProceduralParticleMat;
     private static Material sharedTranslucentDomeMat;
+    private static bool isApplicationQuitting;
+    private GameObject proceduralBurstTemplate;
 
     public MagicProjectile LightningProjectileMainPrefab => lightningProjectileMainPrefab;
+
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+    private static void ResetStaticsOnDomainReload()
+    {
+        Instance = null;
+        isApplicationQuitting = false;
+        sharedGlowTex = null;
+        sharedInnerLightningTrailMat = null;
+        sharedOuterLightningTrailMat = null;
+        sharedProceduralParticleMat = null;
+        sharedTranslucentDomeMat = null;
+    }
+
+    private void OnApplicationQuit()
+    {
+        isApplicationQuitting = true;
+    }
+
+    /// <summary>
+    /// Guarantees a live UniversalVFXManager singleton exists in Play Mode so Object Pooling
+    /// and staggered volley scheduling never silently fall back to Instantiate/Destroy.
+    /// </summary>
+    public static UniversalVFXManager EnsureInstance()
+    {
+        if (Instance != null) return Instance;
+        if (!Application.isPlaying || isApplicationQuitting) return null;
+
+        UniversalVFXManager existing = FindAnyObjectByType<UniversalVFXManager>(FindObjectsInactive.Include);
+        if (existing != null)
+        {
+            if (!existing.gameObject.activeSelf) existing.gameObject.SetActive(true);
+            Instance = existing;
+            if (existing.beamPool == null) existing.InitializeExecutorPools();
+            return existing;
+        }
+
+        GameObject go = new GameObject("[UniversalVFXManager_Auto]");
+        return go.AddComponent<UniversalVFXManager>();
+    }
+
+    private System.Action<CombatBeamExecutor> cachedBeamReleaseCallback;
+    private System.Action<CombatAreaSkillExecutor> cachedAreaReleaseCallback;
 
     private void Awake()
     {
@@ -82,7 +126,18 @@ public class UniversalVFXManager : MonoBehaviour
             return;
         }
         Instance = this;
+        isApplicationQuitting = false;
         InitializeExecutorPools();
+    }
+
+    private void OnDestroy()
+    {
+        if (Instance == this)
+        {
+            scheduledShots.Clear();
+            activePooledVFX.Clear();
+            Instance = null;
+        }
     }
 
     private void InitializeExecutorPools()
@@ -107,6 +162,7 @@ public class UniversalVFXManager : MonoBehaviour
             collectionCheck: false,
             defaultCapacity: 6,
             maxSize: 24);
+        cachedBeamReleaseCallback = b => beamPool.Release(b);
 
         areaPool = new ObjectPool<CombatAreaSkillExecutor>(
             createFunc: () =>
@@ -121,6 +177,7 @@ public class UniversalVFXManager : MonoBehaviour
             collectionCheck: false,
             defaultCapacity: 8,
             maxSize: 32);
+        cachedAreaReleaseCallback = a => areaPool.Release(a);
     }
 
     private ObjectPool<MagicProjectile> GetOrCreateProjectilePool(MagicProjectile prefab)
@@ -129,19 +186,24 @@ public class UniversalVFXManager : MonoBehaviour
         if (!projectilePools.TryGetValue(key, out var pool))
         {
             MagicProjectile capturedPrefab = prefab;
-            pool = new ObjectPool<MagicProjectile>(
+            ObjectPool<MagicProjectile> createdPool = null;
+            Transform capturedRoot = vfxPoolRoot != null ? vfxPoolRoot : transform;
+            createdPool = new ObjectPool<MagicProjectile>(
                 createFunc: () =>
                 {
                     MagicProjectile inst;
                     if (capturedPrefab != null)
                     {
-                        inst = Instantiate(capturedPrefab);
+                        inst = Instantiate(capturedPrefab, capturedRoot);
                     }
                     else
                     {
                         GameObject go = new GameObject("Pooled_RuntimeMagicProjectile");
+                        go.transform.SetParent(capturedRoot, false);
                         inst = go.AddComponent<MagicProjectile>();
                     }
+                    // Bind pool-return closure ONCE at creation time (Zero-GC per shot!)
+                    inst.BindPoolReturn(p => createdPool.Release(p));
                     return inst;
                 },
                 actionOnGet: p => p.gameObject.SetActive(true),
@@ -151,6 +213,7 @@ public class UniversalVFXManager : MonoBehaviour
                 defaultCapacity: defaultPoolCapacity,
                 maxSize: maxPoolSize);
 
+            pool = createdPool;
             projectilePools[key] = pool;
         }
         return pool;
@@ -170,7 +233,8 @@ public class UniversalVFXManager : MonoBehaviour
                 {
                     GameObject go = Instantiate(capturedPrefab, capturedRoot);
                     go.SetActive(false);
-                    PooledVFXInstance wrapper = go.GetComponent<PooledVFXInstance>() ?? go.AddComponent<PooledVFXInstance>();
+                    PooledVFXInstance wrapper = go.GetComponent<PooledVFXInstance>();
+                    if (wrapper == null) wrapper = go.AddComponent<PooledVFXInstance>();
                     wrapper.BindPool(capturedRoot, inst => createdPool.Release(inst));
                     return wrapper;
                 },
@@ -268,14 +332,15 @@ public class UniversalVFXManager : MonoBehaviour
         int splitDepth = 0)
     {
         if (pattern == null) return;
+        UniversalVFXManager mgr = EnsureInstance();
 
         SkillDeliveryCategory category = pattern.ResolveEffectiveCategory();
 
         // Category 2: Beams (5 Patterns)
         if (category == SkillDeliveryCategory.Beam)
         {
-            CombatBeamExecutor beam = (Instance != null && Instance.beamPool != null)
-                ? Instance.beamPool.Get()
+            CombatBeamExecutor beam = (mgr != null && mgr.beamPool != null)
+                ? mgr.beamPool.Get()
                 : new GameObject("Runtime_CombatBeamExecutor").AddComponent<CombatBeamExecutor>();
 
             beam.Launch(
@@ -286,15 +351,15 @@ public class UniversalVFXManager : MonoBehaviour
                 target,
                 baseAtk,
                 isEnemy,
-                Instance != null ? (b => Instance.beamPool.Release(b)) : null);
+                mgr != null ? mgr.cachedBeamReleaseCallback : null);
             return;
         }
 
         // Category 3: Area & Dash-Strike (4 Patterns)
         if (category == SkillDeliveryCategory.AreaOrDash)
         {
-            CombatAreaSkillExecutor area = (Instance != null && Instance.areaPool != null)
-                ? Instance.areaPool.Get()
+            CombatAreaSkillExecutor area = (mgr != null && mgr.areaPool != null)
+                ? mgr.areaPool.Get()
                 : new GameObject("Runtime_CombatAreaSkillExecutor").AddComponent<CombatAreaSkillExecutor>();
 
             area.Launch(
@@ -305,7 +370,7 @@ public class UniversalVFXManager : MonoBehaviour
                 target,
                 baseAtk,
                 isEnemy,
-                Instance != null ? (a => Instance.areaPool.Release(a)) : null);
+                mgr != null ? mgr.cachedAreaReleaseCallback : null);
             return;
         }
 
@@ -446,9 +511,10 @@ public class UniversalVFXManager : MonoBehaviour
         bool useLightningStyle,
         bool firedByEnemy)
     {
+        UniversalVFXManager mgr = EnsureInstance();
         MagicProjectile prefabToUse = overrideProjectilePrefab != null
             ? overrideProjectilePrefab
-            : (useLightningStyle && Instance != null ? Instance.lightningProjectileMainPrefab : null);
+            : (useLightningStyle && mgr != null ? mgr.lightningProjectileMainPrefab : null);
 
         MagicProjectile instance = RentPooledProjectile(prefabToUse, spawnPos, rotation);
         instance.SetUseWhiteBlueLightningVFX(useLightningStyle);
@@ -459,9 +525,9 @@ public class UniversalVFXManager : MonoBehaviour
             directDmg,
             splashDmg,
             splashRad,
-            customMuzzleVfx != null ? customMuzzleVfx : (useLightningStyle && Instance != null ? Instance.lightningMuzzlePrefab : null),
-            customImpactVfx != null ? customImpactVfx : (useLightningStyle && Instance != null ? Instance.lightningImpactPrefab : null),
-            customSplashVfx != null ? customSplashVfx : (useLightningStyle && Instance != null ? Instance.lightningShockwavePrefab : null),
+            customMuzzleVfx != null ? customMuzzleVfx : (useLightningStyle && mgr != null ? mgr.lightningMuzzlePrefab : null),
+            customImpactVfx != null ? customImpactVfx : (useLightningStyle && mgr != null ? mgr.lightningImpactPrefab : null),
+            customSplashVfx != null ? customSplashVfx : (useLightningStyle && mgr != null ? mgr.lightningShockwavePrefab : null),
             themeColor,
             firedByEnemy);
         return instance;
@@ -469,13 +535,13 @@ public class UniversalVFXManager : MonoBehaviour
 
     private static MagicProjectile RentPooledProjectile(MagicProjectile prefab, Vector3 pos, Quaternion rot)
     {
-        if (Instance != null)
+        UniversalVFXManager mgr = EnsureInstance();
+        if (mgr != null)
         {
-            ObjectPool<MagicProjectile> pool = Instance.GetOrCreateProjectilePool(prefab);
+            ObjectPool<MagicProjectile> pool = mgr.GetOrCreateProjectilePool(prefab);
             MagicProjectile inst = pool.Get();
             // Move BEFORE Initialize/Trail Clear so TrailRenderer never stretches across the map!
             inst.transform.SetPositionAndRotation(pos, rot);
-            inst.BindPoolReturn(p => pool.Release(p));
             return inst;
         }
 
@@ -602,11 +668,12 @@ public class UniversalVFXManager : MonoBehaviour
         if (eulerOffset.x == 0f && eulerOffset.y == 0f && eulerOffset.z == 0f && eulerOffset.w == 0f)
             eulerOffset = Quaternion.identity;
 
-        float fallbackDelay = Instance != null ? Instance.defaultAutoDestroyDelay : 2.5f;
+        UniversalVFXManager mgr = EnsureInstance();
+        float fallbackDelay = mgr != null ? mgr.defaultAutoDestroyDelay : 2.5f;
 
-        if (Instance != null)
+        if (mgr != null)
         {
-            ObjectPool<PooledVFXInstance> pool = Instance.GetOrCreateVFXPool(prefab);
+            ObjectPool<PooledVFXInstance> pool = mgr.GetOrCreateVFXPool(prefab);
             PooledVFXInstance inst = pool.Get();
             if (inst == null) return null;
 
@@ -625,13 +692,14 @@ public class UniversalVFXManager : MonoBehaviour
                 key,
                 cancelOnInterrupt);
 
-            Instance.activePooledVFX.Add(inst);
+            mgr.activePooledVFX.Add(inst);
             return inst;
         }
 
         // Fallback if UniversalVFXManager is absent in a test scene
         GameObject rawGo = Instantiate(prefab, worldPos, worldRot);
-        PooledVFXInstance fallbackInst = rawGo.GetComponent<PooledVFXInstance>() ?? rawGo.AddComponent<PooledVFXInstance>();
+        PooledVFXInstance fallbackInst = rawGo.GetComponent<PooledVFXInstance>();
+        if (fallbackInst == null) fallbackInst = rawGo.AddComponent<PooledVFXInstance>();
         fallbackInst.BindPool(null, null);
         fallbackInst.Activate(
             worldPos,
@@ -671,8 +739,80 @@ public class UniversalVFXManager : MonoBehaviour
         return pooled != null ? pooled.gameObject : null;
     }
 
+    private GameObject GetOrCreateProceduralBurstTemplate()
+    {
+        if (proceduralBurstTemplate != null) return proceduralBurstTemplate;
+
+        proceduralBurstTemplate = new GameObject("Pooled_ProceduralBurst_Template");
+        proceduralBurstTemplate.transform.SetParent(vfxPoolRoot != null ? vfxPoolRoot : transform, false);
+        proceduralBurstTemplate.SetActive(false);
+
+        ParticleSystem ps = proceduralBurstTemplate.AddComponent<ParticleSystem>();
+        ps.Stop(false, ParticleSystemStopBehavior.StopEmittingAndClear);
+        var main = ps.main;
+        main.loop = false;
+        main.playOnAwake = false;
+        main.duration = 0.55f;
+        main.startLifetime = 0.36f;
+        main.startSpeed = 6.2f;
+        main.startSize = 0.28f;
+        main.maxParticles = 48;
+        main.scalingMode = ParticleSystemScalingMode.Hierarchy;
+        main.simulationSpace = ParticleSystemSimulationSpace.World;
+
+        var emission = ps.emission;
+        emission.rateOverTime = 0f;
+        emission.SetBursts(new ParticleSystem.Burst[] { new ParticleSystem.Burst(0f, 24) });
+
+        var shape = ps.shape;
+        shape.shapeType = ParticleSystemShapeType.Sphere;
+        shape.radius = 0.18f;
+
+        var psRenderer = proceduralBurstTemplate.GetComponent<ParticleSystemRenderer>();
+        if (psRenderer != null)
+        {
+            psRenderer.sharedMaterial = GetSharedParticleMaterial();
+            psRenderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            psRenderer.receiveShadows = false;
+        }
+
+        proceduralBurstTemplate.AddComponent<PooledVFXInstance>();
+        return proceduralBurstTemplate;
+    }
+
     private static GameObject SpawnProceduralBurst(VFXEventType type, Vector3 pos, Color color, float scale)
     {
+        UniversalVFXManager mgr = EnsureInstance();
+        if (mgr != null)
+        {
+            GameObject template = mgr.GetOrCreateProceduralBurstTemplate();
+            float sizeMult = (type == VFXEventType.SkillAoE || type == VFXEventType.GroundShockwave) ? 1.45f : 1.0f;
+            PooledVFXInstance pooled = SpawnPooledVFX(
+                template,
+                pos,
+                Quaternion.identity,
+                Mathf.Max(0.2f, scale * sizeMult),
+                VFXFollowMode.WorldSpace,
+                null,
+                null,
+                Vector3.zero,
+                Quaternion.identity,
+                false,
+                0.65f,
+                null,
+                false);
+            if (pooled != null)
+            {
+                ParticleSystem ps = pooled.GetComponent<ParticleSystem>();
+                if (ps != null)
+                {
+                    var m = ps.main;
+                    m.startColor = color;
+                }
+                return pooled.gameObject;
+            }
+        }
+
         int count = 20;
         float speed = 5.5f;
         float size = 0.28f * scale;
@@ -691,31 +831,33 @@ public class UniversalVFXManager : MonoBehaviour
         GameObject vfxGo = new GameObject($"UniversalVFX_{type}");
         vfxGo.transform.position = pos;
 
-        ParticleSystem ps = vfxGo.AddComponent<ParticleSystem>();
-        ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+        ParticleSystem rawPs = vfxGo.AddComponent<ParticleSystem>();
+        rawPs.Stop(false, ParticleSystemStopBehavior.StopEmittingAndClear);
 
-        var main = ps.main;
-        main.loop = false;
-        main.playOnAwake = false;
-        main.duration = life + 0.1f;
-        main.startLifetime = life;
-        main.startSpeed = speed;
-        main.startSize = size;
-        main.startColor = color;
-        main.simulationSpace = ParticleSystemSimulationSpace.World;
+        var rawMain = rawPs.main;
+        rawMain.loop = false;
+        rawMain.playOnAwake = false;
+        rawMain.duration = life + 0.1f;
+        rawMain.startLifetime = life;
+        rawMain.startSpeed = speed;
+        rawMain.startSize = size;
+        rawMain.startColor = color;
+        rawMain.maxParticles = count + 8;
+        rawMain.scalingMode = ParticleSystemScalingMode.Hierarchy;
+        rawMain.simulationSpace = ParticleSystemSimulationSpace.World;
 
-        var emission = ps.emission;
-        emission.rateOverTime = 0f;
-        emission.SetBursts(new ParticleSystem.Burst[] { new ParticleSystem.Burst(0f, (short)count) });
+        var rawEmission = rawPs.emission;
+        rawEmission.rateOverTime = 0f;
+        rawEmission.SetBursts(new ParticleSystem.Burst[] { new ParticleSystem.Burst(0f, (short)count) });
 
-        var shape = ps.shape;
-        shape.shapeType = (type == VFXEventType.GroundShockwave) ? ParticleSystemShapeType.Circle : ParticleSystemShapeType.Sphere;
-        shape.radius = 0.18f * scale;
+        var rawShape = rawPs.shape;
+        rawShape.shapeType = (type == VFXEventType.GroundShockwave) ? ParticleSystemShapeType.Circle : ParticleSystemShapeType.Sphere;
+        rawShape.radius = 0.18f * scale;
 
-        var psRenderer = vfxGo.GetComponent<ParticleSystemRenderer>();
-        if (psRenderer != null) psRenderer.sharedMaterial = GetSharedParticleMaterial();
+        var rawRenderer = vfxGo.GetComponent<ParticleSystemRenderer>();
+        if (rawRenderer != null) rawRenderer.sharedMaterial = GetSharedParticleMaterial();
 
-        ps.Play();
+        rawPs.Play(false);
         Destroy(vfxGo, life + 0.4f);
         return vfxGo;
     }
@@ -767,9 +909,9 @@ public class UniversalVFXManager : MonoBehaviour
             return mat;
         }
 
-        Shader fallback = Shader.Find("Universal Render Pipeline/Particles/Unlit")
-                       ?? Shader.Find("Particles/Standard Unlit")
-                       ?? Shader.Find("Sprites/Default");
+        Shader fallback = Shader.Find("Universal Render Pipeline/Particles/Unlit");
+        if (fallback == null) fallback = Shader.Find("Particles/Standard Unlit");
+        if (fallback == null) fallback = Shader.Find("Sprites/Default");
         Material fallbackMat = new Material(fallback) { name = matName };
         fallbackMat.mainTexture = GetSharedGlowTexture();
         if (fallbackMat.HasProperty("_Surface")) fallbackMat.SetFloat("_Surface", 1f);
@@ -827,7 +969,8 @@ public class UniversalVFXManager : MonoBehaviour
     {
         if (sharedTranslucentDomeMat == null)
         {
-            Shader sh = Shader.Find("Universal Render Pipeline/Unlit") ?? Shader.Find("Sprites/Default");
+            Shader sh = Shader.Find("Universal Render Pipeline/Unlit");
+            if (sh == null) sh = Shader.Find("Sprites/Default");
             sharedTranslucentDomeMat = new Material(sh) { name = "Shared_UniversalVFX_DomeMat" };
             sharedTranslucentDomeMat.mainTexture = GetSharedGlowTexture();
             if (sharedTranslucentDomeMat.HasProperty("_Surface")) sharedTranslucentDomeMat.SetFloat("_Surface", 1f);

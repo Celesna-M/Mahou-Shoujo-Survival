@@ -1,4 +1,5 @@
 using System;
+using System.Reflection;
 using UnityEngine;
 
 /// <summary>
@@ -38,6 +39,9 @@ public class PooledVFXInstance : MonoBehaviour
     /// </summary>
     public event Action<PooledVFXInstance> OnReturnedToPool;
 
+    private static FieldInfo cachedCfxrClearBehaviorField;
+    private static bool cfxrReflectionChecked;
+
     private void Awake()
     {
         EnsureCachedComponents();
@@ -50,6 +54,28 @@ public class PooledVFXInstance : MonoBehaviour
         baseLocalScale = transform.localScale;
         cachedParticles = GetComponentsInChildren<ParticleSystem>(true);
         cachedTrails = GetComponentsInChildren<TrailRenderer>(true);
+
+        // Defensive pooling guard: neutralize ThirdParty CFXR_Effect.clearBehavior (Destroy/Disable)
+        // so UniversalVFXManager's ObjectPool remains the sole lifecycle owner.
+        NeutralizeExternalAutoDestroy();
+    }
+
+    private void NeutralizeExternalAutoDestroy()
+    {
+        Component cfxr = GetComponent("CFXR_Effect");
+        if (cfxr == null) return;
+
+        if (!cfxrReflectionChecked)
+        {
+            cfxrReflectionChecked = true;
+            cachedCfxrClearBehaviorField = cfxr.GetType().GetField("clearBehavior", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+        }
+
+        if (cachedCfxrClearBehaviorField != null && cachedCfxrClearBehaviorField.FieldType.IsEnum)
+        {
+            // ClearBehavior.None == 0
+            cachedCfxrClearBehaviorField.SetValue(cfxr, Enum.ToObject(cachedCfxrClearBehaviorField.FieldType, 0));
+        }
     }
 
     /// <summary>
@@ -135,8 +161,8 @@ public class PooledVFXInstance : MonoBehaviour
                 ParticleSystem ps = cachedParticles[i];
                 if (ps == null) continue;
                 if (!ps.gameObject.activeSelf) ps.gameObject.SetActive(true);
-                ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
-                ps.Play(true);
+                ps.Stop(false, ParticleSystemStopBehavior.StopEmittingAndClear);
+                ps.Play(false);
             }
         }
 
@@ -217,7 +243,7 @@ public class PooledVFXInstance : MonoBehaviour
             for (int i = 0; i < cachedParticles.Length; i++)
             {
                 if (cachedParticles[i] != null)
-                    cachedParticles[i].Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+                    cachedParticles[i].Stop(false, ParticleSystemStopBehavior.StopEmittingAndClear);
             }
         }
 

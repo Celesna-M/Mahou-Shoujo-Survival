@@ -48,10 +48,20 @@ public class AnimVFXController : MonoBehaviour
 
     public AnimVFXLibrary_SO VfxLibrary => vfxLibrary;
 
+    private VFXAnchorRig EnsureAnchorRig()
+    {
+        if (anchorRig == null)
+        {
+            anchorRig = GetComponent<VFXAnchorRig>();
+            if (anchorRig == null) anchorRig = gameObject.AddComponent<VFXAnchorRig>();
+        }
+        return anchorRig;
+    }
+
     private void Awake()
     {
         cachedReturnHandler = HandleInstanceReturnedToPool;
-        anchorRig = GetComponent<VFXAnchorRig>() ?? gameObject.AddComponent<VFXAnchorRig>();
+        EnsureAnchorRig();
         playerHealth = GetComponent<PlayerHealth>();
         RebuildLocalLookup();
     }
@@ -97,7 +107,15 @@ public class AnimVFXController : MonoBehaviour
     /// </summary>
     public void RefreshAnchorRig(VFXAnchorRig rig = null)
     {
-        anchorRig = rig != null ? rig : (GetComponent<VFXAnchorRig>() ?? gameObject.AddComponent<VFXAnchorRig>());
+        if (rig != null)
+        {
+            anchorRig = rig;
+        }
+        else
+        {
+            anchorRig = null;
+            EnsureAnchorRig();
+        }
     }
 
     private void RebuildLocalLookup()
@@ -171,7 +189,7 @@ public class AnimVFXController : MonoBehaviour
         if (prefab == null) return null;
         string guardKey = !string.IsNullOrWhiteSpace(keyTag) ? keyTag : prefab.name;
         if (IsDuplicateFrameTrigger(guardKey)) return null;
-        if (anchorRig == null) anchorRig = GetComponent<VFXAnchorRig>() ?? gameObject.AddComponent<VFXAnchorRig>();
+        if (anchorRig == null) EnsureAnchorRig();
 
         anchorRig.ResolveWorldPose(
             anchor,
@@ -363,7 +381,7 @@ public class AnimVFXController : MonoBehaviour
         string customAnchorOverride)
     {
         if (entry == null) return null;
-        if (anchorRig == null) anchorRig = GetComponent<VFXAnchorRig>() ?? gameObject.AddComponent<VFXAnchorRig>();
+        if (anchorRig == null) EnsureAnchorRig();
 
         if (entry.replaceExistingWithSameKey && !string.IsNullOrWhiteSpace(entry.key))
         {

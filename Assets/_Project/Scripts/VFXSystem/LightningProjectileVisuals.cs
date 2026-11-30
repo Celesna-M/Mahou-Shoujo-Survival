@@ -28,9 +28,19 @@ namespace MahouShoujo.VFX
         [Header("Layer 3: World-Space Sparks")]
         [SerializeField] private ParticleSystem worldSparksPS;
 
-        [Header("Layer 4: Dynamic Point Light")]
+        [Header("Layer 4: Dynamic Point Light (Budget Capped for URP Volleys)")]
         [SerializeField] private Light projectileLight;
         [SerializeField] private float defaultLightIntensity = 2.6f;
+
+        private const int MaxConcurrentProjectileLights = 3;
+        private static int activeProjectileLightCount;
+        private bool holdsLightBudget;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ResetLightBudgetOnDomainReload()
+        {
+            activeProjectileLightCount = 0;
+        }
 
         // Pre-allocated buffers so LineRenderer updates allocate ZERO bytes on GC heap
         private Vector3[] bufferA;
@@ -50,6 +60,32 @@ namespace MahouShoujo.VFX
         {
             AllocateArcBuffers();
             ResetForLaunch();
+        }
+
+        private void OnDisable()
+        {
+            ReleaseLightBudget();
+        }
+
+        private void OnDestroy()
+        {
+            ReleaseLightBudget();
+        }
+
+        private bool TryAcquireLightBudget()
+        {
+            if (holdsLightBudget) return true;
+            if (activeProjectileLightCount >= MaxConcurrentProjectileLights) return false;
+            activeProjectileLightCount++;
+            holdsLightBudget = true;
+            return true;
+        }
+
+        private void ReleaseLightBudget()
+        {
+            if (!holdsLightBudget) return;
+            holdsLightBudget = false;
+            activeProjectileLightCount = Mathf.Max(0, activeProjectileLightCount - 1);
         }
 
         private void AllocateArcBuffers()
@@ -113,8 +149,9 @@ namespace MahouShoujo.VFX
             }
             if (projectileLight != null)
             {
-                projectileLight.enabled = true;
-                projectileLight.intensity = defaultLightIntensity;
+                bool allowLight = TryAcquireLightBudget();
+                projectileLight.enabled = allowLight;
+                projectileLight.intensity = allowLight ? defaultLightIntensity : 0f;
             }
 
             UpdateCoiledArcsImmediate();
@@ -160,7 +197,11 @@ namespace MahouShoujo.VFX
                     detachFadeTimer -= Time.deltaTime;
                     float ratio = Mathf.Clamp01(detachFadeTimer / detachFadeDuration);
                     projectileLight.intensity = defaultLightIntensity * ratio;
-                    if (ratio <= 0.001f) projectileLight.enabled = false;
+                    if (ratio <= 0.001f)
+                    {
+                        projectileLight.enabled = false;
+                        ReleaseLightBudget();
+                    }
                 }
                 return;
             }

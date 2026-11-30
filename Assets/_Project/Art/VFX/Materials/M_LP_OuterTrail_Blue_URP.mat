@@ -12,9 +12,10 @@ Material:
   m_Parent: {fileID: 0}
   m_ModifiedSerializedProperties: 0
   m_ValidKeywords: []
-  m_InvalidKeywords: []
+  m_InvalidKeywords:
+  - _USETRAILFADE_ON
   m_LightmapFlags: 4
-  m_EnableInstancingVariants: 0
+  m_EnableInstancingVariants: 1
   m_DoubleSidedGI: 0
   m_CustomRenderQueue: -1
   stringTagMap: {}
@@ -38,8 +39,10 @@ Material:
     - _DissolveSoftness: 0.25
     - _DistortStrength: 0.12
     - _DstBlend: 1
+    - _SoftParticlesRange: 0.35
     - _SrcBlend: 5
     - _TailFadePower: 1.6
+    - _UseTrailFade: 1
     m_Colors:
     - _ColorCore: {r: 0.2, g: 0.72, b: 2.8, a: 0.92}
     - _ColorEdge: {r: 0.04, g: 0.22, b: 1.4, a: 0.55}
