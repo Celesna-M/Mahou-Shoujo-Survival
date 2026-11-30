@@ -18,14 +18,17 @@ public enum CharacterCombatArchetype
 public class GameProgressionManager : MonoBehaviour
 {
     private static GameProgressionManager instance;
+    private static bool isApplicationQuitting;
+
     public static GameProgressionManager Instance
     {
         get
         {
+            if (isApplicationQuitting) return null;
             if (instance == null)
             {
                 instance = FindAnyObjectByType<GameProgressionManager>();
-                if (instance == null)
+                if (instance == null && Application.isPlaying)
                 {
                     GameObject go = new GameObject("[GameProgressionManager]");
                     instance = go.AddComponent<GameProgressionManager>();
@@ -34,6 +37,13 @@ public class GameProgressionManager : MonoBehaviour
             }
             return instance;
         }
+    }
+
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+    private static void ResetStatics()
+    {
+        instance = null;
+        isApplicationQuitting = false;
     }
 
     public const string StarDustPrefKey = "PLAYER_STAR_DUST";
@@ -54,12 +64,20 @@ public class GameProgressionManager : MonoBehaviour
     public const string BgmVolumePrefKey = "SETTINGS_BGM_VOLUME";
     public const string SfxVolumePrefKey = "SETTINGS_SFX_VOLUME";
     public const string MouseSensPrefKey = "SETTINGS_MOUSE_SENSITIVITY";
+    public const string GamepadSensPrefKey = "SETTINGS_GAMEPAD_SENSITIVITY";
+    public const string InvertLookYPrefKey = "SETTINGS_INVERT_LOOK_Y";
 
     // 1. Settings Data (Available across all 5 scenes)
     public float MasterVolume { get; private set; } = 0.8f;
     public float BgmVolume { get; private set; } = 0.75f;
     public float SfxVolume { get; private set; } = 1.0f;
     public float MouseSensitivity { get; private set; } = 1.0f;
+    public float GamepadSensitivity { get; private set; } = 1.0f;
+    public bool InvertLookY { get; private set; } = false;
+
+    private bool hasDirtyPrefs = false;
+    private float nextPrefsFlushTime = 0f;
+    private const float PrefsFlushDebounceSec = 0.5f;
 
     // 2. Play Energy Limit System
     [Header("GDD Core Pillar #3: Zero Energy Limit (เล่นได้อิสระไม่จำกัดพลังงาน)")]
@@ -202,13 +220,20 @@ public class GameProgressionManager : MonoBehaviour
         }
 
         instance = this;
+        if (transform.parent != null)
+            transform.SetParent(null, false);
         DontDestroyOnLoad(gameObject);
         LoadFromPrefs();
     }
 
     private void Update()
     {
-        if (CurrentEnergy < maxEnergy)
+        if (hasDirtyPrefs && Time.unscaledTime >= nextPrefsFlushTime)
+        {
+            FlushPrefsToDisk();
+        }
+
+        if (!zeroEnergyLimitMode && CurrentEnergy < maxEnergy)
         {
             energyRechargeTimer += Time.unscaledDeltaTime;
             if (energyRechargeTimer >= energyRechargeSeconds)
@@ -221,6 +246,32 @@ public class GameProgressionManager : MonoBehaviour
         else
         {
             energyRechargeTimer = 0f;
+        }
+    }
+
+    private void OnApplicationPause(bool pauseStatus)
+    {
+        if (pauseStatus && hasDirtyPrefs)
+        {
+            FlushPrefsToDisk();
+        }
+    }
+
+    private void OnApplicationQuit()
+    {
+        if (hasDirtyPrefs)
+        {
+            FlushPrefsToDisk();
+        }
+        isApplicationQuitting = true;
+    }
+
+    private void OnDestroy()
+    {
+        if (instance == this)
+        {
+            if (hasDirtyPrefs) FlushPrefsToDisk();
+            instance = null;
         }
     }
 
@@ -249,11 +300,40 @@ public class GameProgressionManager : MonoBehaviour
         BgmVolume = PlayerPrefs.GetFloat(BgmVolumePrefKey, 0.75f);
         SfxVolume = PlayerPrefs.GetFloat(SfxVolumePrefKey, 1.0f);
         MouseSensitivity = PlayerPrefs.GetFloat(MouseSensPrefKey, 1.0f);
+        GamepadSensitivity = PlayerPrefs.GetFloat(GamepadSensPrefKey, MouseSensitivity);
+        InvertLookY = PlayerPrefs.GetInt(InvertLookYPrefKey, 0) != 0;
         AudioListener.volume = MasterVolume;
     }
 
+    /// <summary>
+    /// True while inside the isolated ShowcaseSandbox scene (blocks all PlayerPrefs/currency/stage-unlock writes).
+    /// </summary>
+    public static bool IsSandboxModeActive => ShowcaseSandboxController.IsSandboxModeActive;
+
     public void SaveToPrefs()
     {
+        if (IsSandboxModeActive) return;
+        WriteAllKeysToPrefs();
+        FlushPrefsToDisk();
+        OnProgressionChanged?.Invoke();
+    }
+
+    /// <summary>
+    /// Marks prefs dirty and schedules a debounced disk flush so rapid orb pickups, kills,
+    /// and settings slider drags never cause 60Hz synchronous registry/disk stalls.
+    /// </summary>
+    public void SaveToPrefsDebounced()
+    {
+        if (IsSandboxModeActive) return;
+        WriteAllKeysToPrefs();
+        hasDirtyPrefs = true;
+        nextPrefsFlushTime = Time.unscaledTime + PrefsFlushDebounceSec;
+        OnProgressionChanged?.Invoke();
+    }
+
+    private void WriteAllKeysToPrefs()
+    {
+        if (IsSandboxModeActive) return;
         PlayerPrefs.SetInt(StarDustPrefKey, StarDust);
         PlayerPrefs.SetInt(ShatteredCorePrefKey, ShatteredCore);
 
@@ -276,33 +356,52 @@ public class GameProgressionManager : MonoBehaviour
         PlayerPrefs.SetFloat(BgmVolumePrefKey, BgmVolume);
         PlayerPrefs.SetFloat(SfxVolumePrefKey, SfxVolume);
         PlayerPrefs.SetFloat(MouseSensPrefKey, MouseSensitivity);
+        PlayerPrefs.SetFloat(GamepadSensPrefKey, GamepadSensitivity);
+        PlayerPrefs.SetInt(InvertLookYPrefKey, InvertLookY ? 1 : 0);
+    }
+
+    private void FlushPrefsToDisk()
+    {
+        hasDirtyPrefs = false;
+        if (IsSandboxModeActive) return;
         PlayerPrefs.Save();
-        OnProgressionChanged?.Invoke();
     }
 
     public void SetMasterVolume(float volume)
     {
         MasterVolume = Mathf.Clamp01(volume);
         AudioListener.volume = MasterVolume;
-        SaveToPrefs();
+        SaveToPrefsDebounced();
     }
 
     public void SetBgmVolume(float volume)
     {
         BgmVolume = Mathf.Clamp01(volume);
-        SaveToPrefs();
+        SaveToPrefsDebounced();
     }
 
     public void SetSfxVolume(float volume)
     {
         SfxVolume = Mathf.Clamp01(volume);
-        SaveToPrefs();
+        SaveToPrefsDebounced();
     }
 
     public void SetMouseSensitivity(float sens)
     {
         MouseSensitivity = Mathf.Clamp(sens, 0.2f, 3.0f);
-        SaveToPrefs();
+        SaveToPrefsDebounced();
+    }
+
+    public void SetGamepadSensitivity(float sens)
+    {
+        GamepadSensitivity = Mathf.Clamp(sens, 0.2f, 3.0f);
+        SaveToPrefsDebounced();
+    }
+
+    public void SetInvertLookY(bool invert)
+    {
+        InvertLookY = invert;
+        SaveToPrefsDebounced();
     }
 
     public bool HasEnoughEnergy(int cost) => zeroEnergyLimitMode || CurrentEnergy >= cost;
@@ -326,6 +425,7 @@ public class GameProgressionManager : MonoBehaviour
 
     public bool TryBuyEnergyWithStarDust(int starDustCost, int energyGain = 1)
     {
+        if (IsSandboxModeActive) return false;
         if (CurrentEnergy >= maxEnergy || StarDust < starDustCost) return false;
         StarDust -= starDustCost;
         CurrentEnergy = Mathf.Min(maxEnergy, CurrentEnergy + energyGain);
@@ -335,6 +435,7 @@ public class GameProgressionManager : MonoBehaviour
 
     public void ResetAllSaveData()
     {
+        if (IsSandboxModeActive) return;
         StarDust = 0;
         ShatteredCore = 0;
         HpUpgradeLevel = 0;
@@ -359,6 +460,9 @@ public class GameProgressionManager : MonoBehaviour
         LastClearWasFirstTime = false;
         LastFirstClearStarDustBonus = 0;
         LastFirstClearCoreBonus = 0;
+        LastUnlockedRankLetter = "";
+        SelectedCharacterName = GameTextMasterConfig.CharacterNames[0];
+        SelectedStageTitle = GameTextMasterConfig.StageNodeTitles[0];
         SaveToPrefs();
     }
 
@@ -398,20 +502,21 @@ public class GameProgressionManager : MonoBehaviour
 
     public void AddStarDust(int amount)
     {
-        if (amount <= 0) return;
+        if (IsSandboxModeActive || amount <= 0) return;
         StarDust += amount;
-        SaveToPrefs();
+        SaveToPrefsDebounced();
     }
 
     public void AddShatteredCore(int amount)
     {
-        if (amount <= 0) return;
+        if (IsSandboxModeActive || amount <= 0) return;
         ShatteredCore += amount;
-        SaveToPrefs();
+        SaveToPrefsDebounced();
     }
 
     public bool TryUpgradeMaxHealth(int starDustCost, float bonusHpGain)
     {
+        if (IsSandboxModeActive) return false;
         if (StarDust < starDustCost) return false;
 
         StarDust -= starDustCost;
@@ -423,6 +528,7 @@ public class GameProgressionManager : MonoBehaviour
 
     public bool TryUpgradeStaminaEfficiency(int starDustCost, float regenGain, float dodgeCostReductionGain)
     {
+        if (IsSandboxModeActive) return false;
         if (StarDust < starDustCost) return false;
 
         StarDust -= starDustCost;
@@ -435,6 +541,7 @@ public class GameProgressionManager : MonoBehaviour
 
     public bool TryUpgradeAttack(int shatteredCoreCost, float bonusAtkGain)
     {
+        if (IsSandboxModeActive) return false;
         if (ShatteredCore < shatteredCoreCost) return false;
 
         ShatteredCore -= shatteredCoreCost;
@@ -493,6 +600,8 @@ public class GameProgressionManager : MonoBehaviour
 
     public void MarkCurrentStageCleared()
     {
+        if (IsSandboxModeActive) return;
+
         int stageIdx = Mathf.Max(0, SelectedStageIndex);
         bool wasClearedBefore = IsStageClearedBefore(stageIdx);
 
@@ -528,6 +637,7 @@ public class GameProgressionManager : MonoBehaviour
 
     public void RegisterEnemyKill(bool isEliteBoss)
     {
+        if (IsSandboxModeActive) return;
         TotalEnemiesKilled++;
 
         if (TotalEnemiesKilled % 25 == 0)
@@ -540,7 +650,7 @@ public class GameProgressionManager : MonoBehaviour
             }
         }
 
-        SaveToPrefs();
+        SaveToPrefsDebounced();
     }
 
     public int GetCurrentMilestoneTier()

@@ -39,6 +39,11 @@ public static class AudioKeys
     public const string Combat_EnemyHurt = "Combat_EnemyHurt";
     public const string Combat_BossStun = "Combat_BossStun";
     public const string Combat_BossEnrage = "Combat_BossEnrage";
+    public const string Combat_GuardBlock = "Combat_GuardBlock";
+    public const string Combat_Parry = "Combat_Parry";
+    public const string Combat_PerfectDodge = "Combat_PerfectDodge";
+    public const string Combat_CounterSlash = "Combat_CounterSlash";
+    public const string Combat_ShockwaveBreak = "Combat_ShockwaveBreak";
 
     // Reward & Stage State SFX Keys
     public const string Reward_StarDust = "Reward_StarDust";

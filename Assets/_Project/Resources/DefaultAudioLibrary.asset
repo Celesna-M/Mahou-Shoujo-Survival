@@ -149,7 +149,7 @@ MonoBehaviour:
     minCooldown: 0.05
   - key: Combat_RangedCast
     clips:
-    - {fileID: 8300000, guid: 2e91f0d0ad64e7549b7358712c7e0816, type: 3}
+    - {fileID: 8300000, guid: 962eff965982f4143b52405bd5a63c07, type: 3}
     volume: 0.72
     minPitch: 0.95
     maxPitch: 1.12
@@ -328,3 +328,58 @@ MonoBehaviour:
     minDistance: 4
     maxDistance: 35
     minCooldown: 0.5
+  - key: Combat_GuardBlock
+    clips:
+    - {fileID: 8300000, guid: 5c4ca73e993aed24ab3997930f8a8f69, type: 3}
+    volume: 0.85
+    minPitch: 0.78
+    maxPitch: 0.86
+    is2D: 0
+    spatialBlend: 0.65
+    minDistance: 4
+    maxDistance: 35
+    minCooldown: 0.04
+  - key: Combat_Parry
+    clips:
+    - {fileID: 8300000, guid: 23ac47723bea05b45b98f81d8ae43ea0, type: 3}
+    volume: 1
+    minPitch: 1.15
+    maxPitch: 1.25
+    is2D: 1
+    spatialBlend: 0
+    minDistance: 4
+    maxDistance: 35
+    minCooldown: 0.05
+  - key: Combat_PerfectDodge
+    clips:
+    - {fileID: 8300000, guid: d73ed5ed516e8bf469eef9f07fa94ee0, type: 3}
+    volume: 0.95
+    minPitch: 1.22
+    maxPitch: 1.32
+    is2D: 1
+    spatialBlend: 0
+    minDistance: 4
+    maxDistance: 35
+    minCooldown: 0.08
+  - key: Combat_CounterSlash
+    clips:
+    - {fileID: 8300000, guid: b92874c9b7db21445927bf2c8a34f4e1, type: 3}
+    volume: 1
+    minPitch: 1.05
+    maxPitch: 1.12
+    is2D: 0
+    spatialBlend: 0.65
+    minDistance: 4
+    maxDistance: 35
+    minCooldown: 0.05
+  - key: Combat_ShockwaveBreak
+    clips:
+    - {fileID: 8300000, guid: 29eb6be4c8f3dfc4ab50a24095228078, type: 3}
+    volume: 1
+    minPitch: 0.85
+    maxPitch: 0.95
+    is2D: 0
+    spatialBlend: 0.65
+    minDistance: 4
+    maxDistance: 35
+    minCooldown: 0.08

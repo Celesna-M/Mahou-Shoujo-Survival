@@ -1,7 +1,11 @@
 using TMPro;
 using UnityEngine;
+using UnityEngine.EventSystems;
 using UnityEngine.SceneManagement;
 using UnityEngine.UI;
+#if ENABLE_INPUT_SYSTEM
+using UnityEngine.InputSystem;
+#endif
 
 /// <summary>
 /// Scene 1: จัดการหน้าเมนูหลัก (Main Menu) — รุ่นประกอบ UI เอง (No Auto-Gen)
@@ -47,8 +51,7 @@ public class MainMenuManager : MonoBehaviour
     private void Start()
     {
         Time.timeScale = 1.0f;
-        Cursor.lockState = CursorLockMode.None;
-        Cursor.visible = true;
+        CursorFocusService.RefreshCursorState();
 
         GameProgressionManager.Instance.LoadFromPrefs();
 
@@ -58,6 +61,29 @@ public class MainMenuManager : MonoBehaviour
         if (settingsPanel != null)
         {
             settingsPanel.SetActive(false);
+        }
+
+        if (EventSystem.current != null && startButton != null)
+        {
+            EventSystem.current.SetSelectedGameObject(startButton.gameObject);
+        }
+    }
+
+    private void Update()
+    {
+        if (settingsPanel == null || !settingsPanel.activeInHierarchy) return;
+
+        bool cancelPressed = false;
+#if ENABLE_INPUT_SYSTEM
+        if ((Keyboard.current != null && Keyboard.current.escapeKey.wasPressedThisFrame) ||
+            (Gamepad.current != null && (Gamepad.current.buttonEast.wasPressedThisFrame || Gamepad.current.startButton.wasPressedThisFrame)))
+        {
+            cancelPressed = true;
+        }
+#endif
+        if (cancelPressed)
+        {
+            CloseSettingsPanel();
         }
     }
 
@@ -165,7 +191,13 @@ public class MainMenuManager : MonoBehaviour
         if (settingsPanel != null)
         {
             settingsPanel.SetActive(true);
+            settingsPanel.transform.SetAsLastSibling();
             RefreshSettingsUI();
+            if (EventSystem.current != null)
+            {
+                GameObject first = closeSettingsButton != null ? closeSettingsButton.gameObject : (volumeSlider != null ? volumeSlider.gameObject : null);
+                if (first != null) EventSystem.current.SetSelectedGameObject(first);
+            }
         }
     }
 
@@ -175,6 +207,11 @@ public class MainMenuManager : MonoBehaviour
         if (settingsPanel != null)
         {
             settingsPanel.SetActive(false);
+            if (EventSystem.current != null)
+            {
+                GameObject restore = openSettingsButton != null ? openSettingsButton.gameObject : (startButton != null ? startButton.gameObject : null);
+                if (restore != null) EventSystem.current.SetSelectedGameObject(restore);
+            }
         }
     }
 
@@ -224,6 +261,16 @@ public class MainMenuManager : MonoBehaviour
     private void RefreshSettingsUI()
     {
         var prog = GameProgressionManager.Instance;
+        if (prog == null) return;
+
+        if (volumeSlider != null)
+            volumeSlider.SetValueWithoutNotify(prog.MasterVolume);
+        if (bgmVolumeSlider != null)
+            bgmVolumeSlider.SetValueWithoutNotify(prog.BgmVolume);
+        if (sfxVolumeSlider != null)
+            sfxVolumeSlider.SetValueWithoutNotify(prog.SfxVolume);
+        if (sensitivitySlider != null)
+            sensitivitySlider.SetValueWithoutNotify(prog.MouseSensitivity);
 
         if (volumeValueText != null)
             volumeValueText.text = $"{Mathf.RoundToInt(prog.MasterVolume * 100f)}%";

@@ -103,7 +103,7 @@ public class GameTextMasterConfig : MonoBehaviour
     private string inspectorMilestoneTier4Format =
         "[MILESTONE TIER 4 : ABYSS SOVEREIGN] Kills: {0} | Upgrades: Lv.{1} — \"Crimson light surrounds me. This dimension can no longer hold me captive.\"";
 
-    [Header("4. Character Roster Auto-Texts (Lobby Scene)")]
+    [Header("4. Character Roster Fallback Texts (English Only)")]
     [SerializeField]
     private string[] inspectorCharacterIds =
     {
@@ -115,18 +115,18 @@ public class GameTextMasterConfig : MonoBehaviour
     [SerializeField]
     private string[] inspectorCharacterNames =
     {
-        "01 : HIKARI - MELEE STRIKER (สายประชิด)",
-        "02 : AKANE - HEAVY BREAKER (สายทำลายเกราะ)",
-        "03 : SHIRO - ARCANE CASTER (สายเวทระยะไกล)"
+        "HIKARI",
+        "HARU",
+        "SHIRO"
     };
 
     [TextArea(1, 2)]
     [SerializeField]
     private string[] inspectorCharacterLores =
     {
-        "Melee Striker (สายประชิด) | รัวหมัดประชิดความเร็วสูง คล่องตัว และพุ่งเข้าหาเป้าหมายอัตโนมัติ",
-        "Heavy Breaker (สายทำลายเกราะ/AoE) | หมัดหนักวงกว้าง ทะลวงเกราะ Stagger บอสเร็วขึ้น 2 เท่า",
-        "Arcane Caster (สายเวทระยะไกล) | ยิงกระสุนเวทมนตร์เลี้ยวตามเป้า (Homing) และระเบิด AoE จากระยะปลอดภัย"
+        "Melee Striker | Fast close-range combos & agile dodge cancels.",
+        "Arcane Caster | Long-range homing magic bolts & high-output laser beam.",
+        "Heavy Breaker | Wide AoE strikes with high stagger damage."
     };
 
     [Header("5. Lobby / The Hub Auto-Texts")]
@@ -248,42 +248,42 @@ public class GameTextMasterConfig : MonoBehaviour
         "\n<color=#00FFAA>[RANK PROMOTION!] UNLOCKED RANK {0} ({1})</color>\n<size=17><color=#FF99BB>{2}</color></size>";
 
 
-    [Header("9. Hybrid Storytelling System (Hub Mascot Dialogue, Item Lore & Death Screen Quotes)")]
-    [SerializeField] private string inspectorMascotSpeakerName = "KYU-DOLL (CURSED MASCOT)";
+    [Header("9. Hybrid Storytelling System (Mascot Dialogue, Item Lore & Death Screen Quotes)")]
+    [SerializeField] private string inspectorMascotSpeakerName = "KYU-DOLL";
     [TextArea(2, 3)]
     [SerializeField]
     private string[] inspectorMascotRandomDialogues =
     {
-        "\"กลับมาอีกแล้วเหรอ? วิญญาณของเธอยังไม่ทันแตกสลายเลยนะ... น่าเสียดายจัง\"",
-        "\"เศษ Star Dust พวกนั้น... รู้ไหมว่ามันเคยเป็นความหวังของสาวน้อยเวทมนตร์คนก่อนๆ น่ะ?\"",
-        "\"ยิ่งเธออัปเกรดตัวเองมากเท่าไหร่ แสงสีชมพูในตัวเธอก็ยิ่งกลายเป็นสีเลือดมากขึ้นเท่านั้น... สังเกตหรือเปล่า?\"",
-        "\"ประตูห้องเรียนบานนั้นไม่ได้ขังพวกมันไว้หรอก... มันขัง 'พวกเธอ' ต่างหาก\"",
-        "\"Shattered Core อุ่นดีใช่ไหมล่ะ? กินมันเข้าไปเยอะๆ สิ แล้วเธอจะกลายเป็นบอสตัวต่อไปของมิตินี้เอง\"",
-        "\"ไม่ต้องกลัวความตายหรอก ในลูปมิตินี้... แม้แต่ความตายก็ยังไม่อนุญาตให้เธอพักผ่อน\""
+        "\"Back again? Your Soul Gem hasn't shattered yet... how unfortunate.\"",
+        "\"That Star Dust you carry... did you know it was crystallized from the wishes of girls before you?\"",
+        "\"The stronger you grow, the deeper your crimson light burns. Have you noticed?\"",
+        "\"Those classroom doors weren't sealed to keep the entities inside... they were sealed to keep you in.\"",
+        "\"Warm, isn't it? Absorb enough Shattered Cores, and you might become this realm's next Guardian.\"",
+        "\"Don't fear defeat. Inside this dimensional loop, not even death lets you rest.\""
     };
 
     [TextArea(1, 2)]
     [SerializeField]
     private string inspectorUpgrade1VitalityItemLore =
-        "\"เศษละอองดาวที่ตกผลึกจากคำอธิษฐานที่ล้มเหลว ช่วยยืดอายุขัยของภาชนะที่กำลังร้าวฉาน\"";
+        "\"Star Dust crystallized from broken wishes, reinforcing a fracturing vessel.\"";
     [TextArea(1, 2)]
     [SerializeField]
     private string inspectorUpgrade2StaminaItemLore =
-        "\"เสียงสะท้อนของคนที่พยายามวิ่งหนีจากลูปมิตินี้... แม้สุดท้ายจะไม่มีใครหนีพ้นก็ตาม\"";
+        "\"Echoes of those who ran endlessly through the loop, leaving behind fleeting momentum.\"";
     [TextArea(1, 2)]
     [SerializeField]
     private string inspectorUpgrade3RawPowerItemLore =
-        "\"แก่นวิญญาณสีม่วงคล้ำที่ควักออกมาจากร่างผู้คุมมิติ มันเต้นตุบๆ และกระหายการสังหารครั้งต่อไป\"";
+        "\"A dark violet core torn from a dimensional guardian, pulsing with volatile power.\"";
 
     [TextArea(2, 3)]
     [SerializeField]
     private string[] inspectorDeathScreenTauntQuotes =
     {
-        "อีกหนึ่งความหวังที่แหลกสลาย...",
-        "คำอธิษฐานของเธอ... ไม่มีใครได้ยินในมิตินี้หรอก",
-        "โซลเจมที่มืดมิด... กำลังกลืนกินชื่อของเธอไปทีละนิด",
-        "ลูปเวลาหมุนกลับอีกครั้ง... พร้อมบาดแผลที่ลึกกว่าเดิม",
-        "แม้แต่ความตาย... ก็ยังไม่อนุญาตให้เธอหลุดพ้นจากห้องเรียนนี้"
+        "Another wish shattered into static...",
+        "No one can hear your prayers inside this rift.",
+        "A darkened Soul Gem slowly devours your name.",
+        "The time loop rewinds once more, leaving deeper scars.",
+        "Not even defeat can release you from this classroom."
     };
 
     // =========================================================================
@@ -358,16 +358,16 @@ public class GameTextMasterConfig : MonoBehaviour
 
     public static readonly string[] CharacterNames =
     {
-        "01 : HIKARI - MELEE STRIKER (สายประชิด)",
-        "02 : AKANE - HEAVY BREAKER (สายทำลายเกราะ)",
-        "03 : SHIRO - ARCANE CASTER (สายเวทระยะไกล)"
+        "HIKARI",
+        "HARU",
+        "SHIRO"
     };
 
     public static readonly string[] CharacterLores =
     {
-        "Melee Striker (สายประชิด) | รัวหมัดประชิดความเร็วสูง คล่องตัว และพุ่งเข้าหาเป้าหมายอัตโนมัติ",
-        "Heavy Breaker (สายทำลายเกราะ/AoE) | หมัดหนักวงกว้าง ทะลวงเกราะ Stagger บอสเร็วขึ้น 2 เท่า",
-        "Arcane Caster (สายเวทระยะไกล) | ยิงกระสุนเวทมนตร์เลี้ยวตามเป้า (Homing) และระเบิด AoE จากระยะปลอดภัย"
+        "Melee Striker | Fast close-range combos & agile dodge cancels.",
+        "Arcane Caster | Long-range homing magic bolts & high-output laser beam.",
+        "Heavy Breaker | Wide AoE strikes with high stagger damage."
     };
 
     public static string Lobby_EnergyRechargingFormat = "ENERGY : {0} / {1} (+1 in {2}s)";
@@ -459,31 +459,31 @@ public class GameTextMasterConfig : MonoBehaviour
         "\n<color=#00FFAA>[RANK PROMOTION!] UNLOCKED RANK {0} ({1})</color>\n<size=17><color=#FF99BB>{2}</color></size>";
 
 
-    public static string Story_MascotSpeakerName = "KYU-DOLL (CURSED MASCOT)";
+    public static string Story_MascotSpeakerName = "KYU-DOLL";
     public static readonly string[] Story_MascotRandomDialogues =
     {
-        "\"กลับมาอีกแล้วเหรอ? วิญญาณของเธอยังไม่ทันแตกสลายเลยนะ... น่าเสียดายจัง\"",
-        "\"เศษ Star Dust พวกนั้น... รู้ไหมว่ามันเคยเป็นความหวังของสาวน้อยเวทมนตร์คนก่อนๆ น่ะ?\"",
-        "\"ยิ่งเธออัปเกรดตัวเองมากเท่าไหร่ แสงสีชมพูในตัวเธอก็ยิ่งกลายเป็นสีเลือดมากขึ้นเท่านั้น... สังเกตหรือเปล่า?\"",
-        "\"ประตูห้องเรียนบานนั้นไม่ได้ขังพวกมันไว้หรอก... มันขัง 'พวกเธอ' ต่างหาก\"",
-        "\"Shattered Core อุ่นดีใช่ไหมล่ะ? กินมันเข้าไปเยอะๆ สิ แล้วเธอจะกลายเป็นบอสตัวต่อไปของมิตินี้เอง\"",
-        "\"ไม่ต้องกลัวความตายหรอก ในลูปมิตินี้... แม้แต่ความตายก็ยังไม่อนุญาตให้เธอพักผ่อน\""
+        "\"Back again? Your Soul Gem hasn't shattered yet... how unfortunate.\"",
+        "\"That Star Dust you carry... did you know it was crystallized from the wishes of girls before you?\"",
+        "\"The stronger you grow, the deeper your crimson light burns. Have you noticed?\"",
+        "\"Those classroom doors weren't sealed to keep the entities inside... they were sealed to keep you in.\"",
+        "\"Warm, isn't it? Absorb enough Shattered Cores, and you might become this realm's next Guardian.\"",
+        "\"Don't fear defeat. Inside this dimensional loop, not even death lets you rest.\""
     };
 
     public static string Story_Upgrade1_VitalityItemLore =
-        "\"เศษละอองดาวที่ตกผลึกจากคำอธิษฐานที่ล้มเหลว ช่วยยืดอายุขัยของภาชนะที่กำลังร้าวฉาน\"";
+        "\"Star Dust crystallized from broken wishes, reinforcing a fracturing vessel.\"";
     public static string Story_Upgrade2_StaminaItemLore =
-        "\"เสียงสะท้อนของคนที่พยายามวิ่งหนีจากลูปมิตินี้... แม้สุดท้ายจะไม่มีใครหนีพ้นก็ตาม\"";
+        "\"Echoes of those who ran endlessly through the loop, leaving behind fleeting momentum.\"";
     public static string Story_Upgrade3_RawPowerItemLore =
-        "\"แก่นวิญญาณสีม่วงคล้ำที่ควักออกมาจากร่างผู้คุมมิติ มันเต้นตุบๆ และกระหายการสังหารครั้งต่อไป\"";
+        "\"A dark violet core torn from a dimensional guardian, pulsing with volatile power.\"";
 
     public static readonly string[] Story_DeathScreenTauntQuotes =
     {
-        "อีกหนึ่งความหวังที่แหลกสลาย...",
-        "คำอธิษฐานของเธอ... ไม่มีใครได้ยินในมิตินี้หรอก",
-        "โซลเจมที่มืดมิด... กำลังกลืนกินชื่อของเธอไปทีละนิด",
-        "ลูปเวลาหมุนกลับอีกครั้ง... พร้อมบาดแผลที่ลึกกว่าเดิม",
-        "แม้แต่ความตาย... ก็ยังไม่อนุญาตให้เธอหลุดพ้นจากห้องเรียนนี้"
+        "Another wish shattered into static...",
+        "No one can hear your prayers inside this rift.",
+        "A darkened Soul Gem slowly devours your name.",
+        "The time loop rewinds once more, leaving deeper scars.",
+        "Not even defeat can release you from this classroom."
     };
 
     // =========================================================================
@@ -492,6 +492,17 @@ public class GameTextMasterConfig : MonoBehaviour
 
     private static bool isHookRegistered = false;
     private const BindingFlags AllInstanceFlags = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
+
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+    private static void ResetStatics()
+    {
+        if (isHookRegistered)
+        {
+            SceneManager.sceneLoaded -= OnSceneLoaded;
+            isHookRegistered = false;
+        }
+        Instance = null;
+    }
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
     private static void AutoCreateOrHookTextMaster()
@@ -504,16 +515,8 @@ public class GameTextMasterConfig : MonoBehaviour
 
         if (FindAnyObjectByType<GameTextMasterConfig>() == null)
         {
-            var existingMaster = FindAnyObjectByType<CombatDebugTester>();
-            if (existingMaster != null)
-            {
-                existingMaster.gameObject.AddComponent<GameTextMasterConfig>();
-            }
-            else
-            {
-                GameObject go = new GameObject("[GameTextMasterConfig]");
-                go.AddComponent<GameTextMasterConfig>();
-            }
+            GameObject go = new GameObject("[GameTextMasterConfig]");
+            go.AddComponent<GameTextMasterConfig>();
         }
         else
         {
@@ -544,6 +547,19 @@ public class GameTextMasterConfig : MonoBehaviour
         EnsureDefaultStaticSceneList();
         SyncInspectorToStaticFields();
         ApplyAllTextOverridesToCurrentScene();
+    }
+
+    private void OnDestroy()
+    {
+        if (Instance == this)
+        {
+            Instance = null;
+            if (isHookRegistered)
+            {
+                SceneManager.sceneLoaded -= OnSceneLoaded;
+                isHookRegistered = false;
+            }
+        }
     }
 
     private void OnValidate()
@@ -740,29 +756,15 @@ public class GameTextMasterConfig : MonoBehaviour
             }
         }
 
-        // 2. Push Character texts into LobbyManager if in Lobby scene
-        var lobby = FindAnyObjectByType<LobbyManager>();
-        if (lobby != null)
-        {
-            var chars = GetField<List<CharacterProfileData>>(lobby, "characters");
-            if (chars != null)
-            {
-                for (int i = 0; i < chars.Count && i < CharacterNames.Length; i++)
-                {
-                    chars[i].characterId = CharacterIds[i];
-                    chars[i].characterName = CharacterNames[i];
-                    chars[i].characterRoleAndLore = CharacterLores[i];
-                }
-            }
-            lobby.RefreshHubUI();
-        }
+        // 2. LobbyManager & BattleHUD Inspectors are the Single Source of Truth for their scenes (no silent overwrite).
+        bool skipStaticUiOverwrite = FindAnyObjectByType<LobbyManager>() != null || FindAnyObjectByType<BattleHUD>() != null;
 
         // 3. StageMapManager Inspector is the Single Source of Truth for stage nodes & node labels (no silent overwrite).
 
-        // 4. Apply static button/header labels by GameObject name if enabled
-        if (AutoApplyStaticSceneUiLabels)
+        // 4. Apply static button/header labels by GameObject name if enabled (never hijack Lobby or BattleHUD UI texts)
+        if (AutoApplyStaticSceneUiLabels && !skipStaticUiOverwrite)
         {
-            TextMeshProUGUI[] allTexts = FindObjectsByType<TextMeshProUGUI>(FindObjectsInactive.Include, FindObjectsSortMode.None);
+            TextMeshProUGUI[] allTexts = FindObjectsByType<TextMeshProUGUI>(FindObjectsInactive.Include);
             for (int i = 0; i < allTexts.Length; i++)
             {
                 TextMeshProUGUI tmp = allTexts[i];

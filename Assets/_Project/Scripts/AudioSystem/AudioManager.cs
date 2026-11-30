@@ -18,14 +18,24 @@ public class AudioManager : MonoBehaviour
     private const string DefaultLibraryResourcePath = "DefaultAudioLibrary";
 
     private static AudioManager instance;
+    private static bool isApplicationQuitting;
+
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+    private static void ResetStatics()
+    {
+        instance = null;
+        isApplicationQuitting = false;
+    }
+
     public static AudioManager Instance
     {
         get
         {
+            if (isApplicationQuitting) return null;
             if (instance == null)
             {
                 instance = FindAnyObjectByType<AudioManager>();
-                if (instance == null)
+                if (instance == null && Application.isPlaying)
                 {
                     GameObject go = new GameObject("[AudioManager]");
                     instance = go.AddComponent<AudioManager>();
@@ -123,10 +133,10 @@ public class AudioManager : MonoBehaviour
 
     private GameProgressionManager subscribedProgression;
 
-    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
     private static void AutoBootstrap()
     {
-        // Ensures AudioManager boots cleanly regardless of which scene Play Mode starts in.
+        // Runs AfterSceneLoad so scene-placed GameProgressionManager Inspector overrides load first!
         _ = Instance;
     }
 
@@ -157,6 +167,11 @@ public class AudioManager : MonoBehaviour
         SyncVolumesFromProgression();
 
         HandleSceneAudio(SceneManager.GetActiveScene().name);
+    }
+
+    private void OnApplicationQuit()
+    {
+        isApplicationQuitting = true;
     }
 
     private void OnDestroy()
@@ -312,6 +327,12 @@ public class AudioManager : MonoBehaviour
             collectionCheck: false,
             defaultCapacity: Mathf.Max(8, sfxPoolDefaultCapacity),
             maxSize: Mathf.Max(16, sfxPoolMaxSize));
+
+        // Pre-warm pooled SFX sources at boot so first combat clashes have zero AddComponent spikes
+        int prewarmCount = Mathf.Clamp(sfxPoolDefaultCapacity, 8, 16);
+        PooledSFXSource[] warmed = new PooledSFXSource[prewarmCount];
+        for (int i = 0; i < prewarmCount; i++) warmed[i] = sfxPool.Get();
+        for (int i = 0; i < prewarmCount; i++) sfxPool.Release(warmed[i]);
     }
 
     // =========================================================================
@@ -588,9 +609,15 @@ public class AudioManager : MonoBehaviour
 
         if (force2D || cue.is2D)
         {
+            // Avoid mutating shared uiAudioSource.pitch when pitch != 1 so overlapping 2D stingers are never warped!
+            if (Mathf.Abs(pitch - 1f) > 0.01f && sfxPool != null)
+            {
+                SpawnPooledSfx(clip, worldPos, vol, pitch, 0f, 1f, 50f);
+                return;
+            }
             if (uiAudioSource != null)
             {
-                uiAudioSource.pitch = pitch;
+                uiAudioSource.pitch = 1f;
                 uiAudioSource.PlayOneShot(clip, vol * currentSfxVolume);
             }
             return;
@@ -607,9 +634,14 @@ public class AudioManager : MonoBehaviour
 
         if (is2D)
         {
+            if (Mathf.Abs(pitch - 1f) > 0.01f && sfxPool != null)
+            {
+                SpawnPooledSfx(clip, worldPos, Mathf.Clamp(volumeScale, 0f, 1.5f), pitch, 0f, 1f, 50f);
+                return;
+            }
             if (uiAudioSource != null)
             {
-                uiAudioSource.pitch = pitch;
+                uiAudioSource.pitch = 1f;
                 uiAudioSource.PlayOneShot(clip, Mathf.Clamp(volumeScale, 0f, 1.5f) * currentSfxVolume);
             }
             return;

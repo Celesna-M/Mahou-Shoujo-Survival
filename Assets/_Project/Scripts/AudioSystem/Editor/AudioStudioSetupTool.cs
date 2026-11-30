@@ -178,6 +178,18 @@ public static class AudioStudioSetupTool
             MakeCue(AudioKeys.Combat_BossEnrage, is2D: true,  vol: 0.92f, minP: 0.95f, maxP: 1.02f, cd: 0.30f,
                 LoadClip($"{vefectsDir}/Vefects_SFX_Trail_Void.wav")),
 
+            // Active Defense & Anti-Gank Cues
+            MakeCue(AudioKeys.Combat_GuardBlock,     is2D: false, vol: 0.85f, minP: 0.78f, maxP: 0.86f, cd: 0.04f,
+                LoadClip($"{GeneratedSfxDir}/Combat_HitImpact.wav")),
+            MakeCue(AudioKeys.Combat_Parry,          is2D: true,  vol: 1.00f, minP: 1.15f, maxP: 1.25f, cd: 0.05f,
+                LoadClip($"{GeneratedSfxDir}/Combat_BossStun.wav"), LoadClip($"{GeneratedSfxDir}/Combat_HeavyHit.wav")),
+            MakeCue(AudioKeys.Combat_PerfectDodge,   is2D: true,  vol: 0.95f, minP: 1.22f, maxP: 1.32f, cd: 0.08f,
+                LoadClip($"{GeneratedSfxDir}/Combat_Dodge.wav")),
+            MakeCue(AudioKeys.Combat_CounterSlash,   is2D: false, vol: 1.00f, minP: 1.05f, maxP: 1.12f, cd: 0.05f,
+                LoadClip($"{GeneratedSfxDir}/Combat_HeavyHit.wav"), LoadClip($"{GeneratedSfxDir}/Combat_HitImpact.wav")),
+            MakeCue(AudioKeys.Combat_ShockwaveBreak, is2D: false, vol: 1.00f, minP: 0.85f, maxP: 0.95f, cd: 0.08f,
+                LoadClip($"{vefectsDir}/Vefects_SFX_Trail_Cosmos.wav"), LoadClip($"{GeneratedSfxDir}/Combat_HeavyHit.wav")),
+
             // Rewards & Stage Stingers (2D)
             MakeCue(AudioKeys.Reward_StarDust, is2D: true, vol: 0.58f, minP: 0.95f, maxP: 1.18f, cd: 0.045f,
                 LoadClip($"{GeneratedSfxDir}/Reward_StarDust.wav")),
