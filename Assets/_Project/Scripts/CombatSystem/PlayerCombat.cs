@@ -1,16 +1,15 @@
-using System.Collections;
 using System.Collections.Generic;
 using Unity.Cinemachine;
 using UnityEngine;
 using UnityEngine.EventSystems;
-#if ENABLE_INPUT_SYSTEM
-using UnityEngine.InputSystem;
-#endif
 
-// CombatSystem: ระบบต่อสู้ผู้เล่น (Refactored Clean Headers: Base / Melee / Ranged / Skill / Patterns / Input / Game Feel)
-// - แยก Melee และ Ranged ออกจากกัน 100% พร้อมรองรับ CombatSkillPattern_SO ทั้ง 22 รูปแบบผ่าน UniversalVFXManager
-// - ปิด GPU Material Leak (ลบ PrimitiveType.Sphere + rend.material.color) และ Cache PlayerLockOn ใน Awake()
-// - คงชื่อฟิลด์หลักทั้งหมดให้เข้ากับ PlayerCharacterLoader.cs Reflection 100%
+/// <summary>
+/// CombatSystem: Modular Player Combat Orchestrator (Zero-GC Hot Path Edition).
+/// - Unified Cross-Input via PlayerInputReader + 0.18s Input Buffer (zero raw Keyboard/Mouse/Gamepad polling).
+/// - Delegates Universal Melee combos, smooth gap-close lunges, and Strategy Modules to MeleeComboExecutor.
+/// - Routes Counter-Window attacks to PlayerDefenseController.TryExecuteCounterAttack().
+/// - Uses zero-GC DamageInfo structs (eliminates EnemyController downcasting) and zero-GC skill timers (no coroutines).
+/// </summary>
 public class PlayerCombat : MonoBehaviour
 {
     [Header("Base")]
@@ -63,27 +62,15 @@ public class PlayerCombat : MonoBehaviour
     [SerializeField] private float meleeSkillAoERadius = 4.6f;
     [Tooltip("Stagger multiplier for Melee Active Skill AoE.")]
     [SerializeField] private float meleeSkillStaggerMultiplier = 1.8f;
-    [Tooltip("Ranged Beam Active Skill active duration (seconds) when no CombatSkillPattern_SO is assigned.")]
     [SerializeField] private float rangedSkillBeamDuration = 1.0f;
-    [Tooltip("Ranged Beam Active Skill tick interval (seconds). Total burst stays equal to activeSkillDamageMultiplier.")]
     [SerializeField] private float rangedSkillBeamTickInterval = 0.2f;
-    [Tooltip("Ranged Beam Active Skill reach (meters).")]
     [SerializeField] private float rangedSkillBeamRange = 18f;
-    [Tooltip("Ranged Beam Active Skill width (meters).")]
     [SerializeField] private float rangedSkillBeamWidth = 0.85f;
     [SerializeField] private GameObject activeSkillVFXPrefab;
 
     [Header("Patterns")]
-    [Tooltip("แพตเทิร์นคอมโบแต่ละฮิต (Index 0 = ฮิต 1, 1 = ฮิต 2, 2 = ฮิต 3 — เว้นว่างได้จะใช้จาก CharacterData_SO หรือโหมดปกติ)")]
     [SerializeField] private CombatSkillPattern_SO[] comboPatterns;
-    [Tooltip("แพตเทิร์นสำหรับ Active Skill (รองรับทั้ง 22 รูปแบบ: Projectile / Beam / Area & Dash)")]
     [SerializeField] private CombatSkillPattern_SO activeSkillPattern;
-
-    [Header("Input")]
-    [SerializeField] private bool allowLeftClickAttack = true;
-    [SerializeField] private bool allowRightClickSkill = false;
-    [SerializeField] private float dragThreshold = 14f;
-    [SerializeField] private bool autoLockCursor = false;
 
     [Header("Game Feel")]
     [SerializeField] private float hitStopDuration = 0.045f;
@@ -97,26 +84,30 @@ public class PlayerCombat : MonoBehaviour
     [SerializeField] private AudioClip heavyFinisherSfx;
 
     // Cached Runtime Components (Zero GetComponent in Hot Paths)
+    private PlayerInputReader inputReader;
     private PlayerMovement playerMovement;
+    private PlayerStamina playerStamina;
     private PlayerHealth playerHealth;
     private PlayerStateMachine stateMachine;
     private PlayerLockOn cachedLockOn;
     private AnimVFXController animVfxController;
+    private MeleeComboExecutor meleeExecutor;
+    private PlayerDefenseController defenseController;
     private CharacterController controller;
     private Animator animator;
+    private PlayerCombatContext combatContext;
 
-    // Runtime State
-    private Vector2 mouseDownPosition;
-    private float mouseDownTime;
-    private bool isMousePotentialAttack;
-
+    // Runtime State (Zero-GC Timers)
     private float lastAttackTime = -999f;
     private float lastRangedShotTime = -999f;
     private float nextSkillReadyTime = 0f;
+    private float attackSafetyTimer = 0f;
 
     private bool isAttacking = false;
     private bool isUsingSkill = false;
     private bool hasTriggeredSkillImpact = false;
+    private float skillImpactFallbackTimer = 0f;
+    private float skillLockoutRemainingTimer = 0f;
     private bool inCombat = false;
     private float combatTimer = 0f;
     private bool isMeleeHitboxActive = false;
@@ -124,13 +115,43 @@ public class PlayerCombat : MonoBehaviour
     private int comboStepCounter = 0;
 
     private readonly HashSet<IDamageable> damagedTargets = new HashSet<IDamageable>();
-    private readonly Collider[] hitBuffer = new Collider[24];
-    private Coroutine activeSkillCoroutine;
+    private readonly Collider[] hitBuffer = new Collider[32];
     private CombatSkillPattern_SO runtimeRangedBeamPattern;
 
-    /// <summary>
-    /// Applies all Inspector/ScriptableObject stats from CharacterData_SO cleanly with zero hardcoded overrides.
-    /// </summary>
+    public bool InCombat => inCombat;
+    public bool IsAttacking => isAttacking;
+    public bool IsUsingSkill => isUsingSkill;
+    public float EffectiveBaseAttack => GetEffectiveBaseAttack();
+    public float ActiveSkillCooldownRemaining => Mathf.Max(0f, nextSkillReadyTime - Time.time);
+    public bool IsSkillReady => enableActiveSkill && Time.time >= nextSkillReadyTime && !isUsingSkill;
+    public void ResetSkillCooldown() => nextSkillReadyTime = 0f;
+
+    public float ActiveSkillEffectiveCooldown
+    {
+        get
+        {
+            float reduction = GameProgressionManager.Instance != null ? GameProgressionManager.Instance.BonusSkillCooldownReduction : 0f;
+            return Mathf.Max(1.0f, activeSkillBaseCooldown - reduction);
+        }
+    }
+
+    public CharacterCombatArchetype GetActiveArchetype()
+    {
+        if (forceRangedCasterMode) return CharacterCombatArchetype.RangedCaster;
+        if (GameProgressionManager.Instance == null) return CharacterCombatArchetype.MeleeStriker;
+        return GameProgressionManager.Instance.SelectedCharacterArchetype;
+    }
+
+    public bool IsRangedArchetype => GetActiveArchetype() == CharacterCombatArchetype.RangedCaster;
+
+    public void ConfigureVisualReferences(Animator activeAnim, Transform firePointOverride = null, float overrideBaseDamage = -1f)
+    {
+        if (activeAnim != null) animator = activeAnim;
+        if (firePointOverride != null) rangedFirePoint = firePointOverride;
+        if (overrideBaseDamage > 0f) damage = overrideBaseDamage;
+        SyncBaseAnimatorArchetype();
+    }
+
     public void ApplyCharacterData(CharacterData_SO data)
     {
         if (data == null) return;
@@ -161,7 +182,115 @@ public class PlayerCombat : MonoBehaviour
         if (data.customImpactVFXPrefab != null) rangedImpactVFXPrefab = data.customImpactVFXPrefab;
         if (data.customActiveSkillVFXPrefab != null) activeSkillVFXPrefab = data.customActiveSkillVFXPrefab;
 
+        EnsureModularComponents();
+        meleeExecutor?.ApplyCharacterProfiles(data.meleeProfile, data.meleeArchetypeModule, data.themeColor);
+        defenseController?.ApplyDefenseProfile(data.defenseProfile, animator);
+
         SyncBaseAnimatorArchetype();
+    }
+
+    private void Awake()
+    {
+        inputReader = GetOrAddComponent<PlayerInputReader>();
+        playerMovement = GetComponent<PlayerMovement>();
+        if (playerMovement == null) playerMovement = GetComponentInParent<PlayerMovement>();
+        playerStamina = GetComponent<PlayerStamina>();
+        playerHealth = GetComponent<PlayerHealth>();
+        if (playerHealth == null) playerHealth = GetComponentInParent<PlayerHealth>();
+        stateMachine = GetOrAddComponent<PlayerStateMachine>();
+        cachedLockOn = GetComponent<PlayerLockOn>();
+        if (cachedLockOn == null) cachedLockOn = GetComponentInParent<PlayerLockOn>();
+        animVfxController = GetOrAddComponent<AnimVFXController>();
+        controller = GetComponent<CharacterController>();
+        if (controller == null) controller = GetComponentInParent<CharacterController>();
+
+        if (combatAudioSource == null) combatAudioSource = GetComponent<AudioSource>();
+        if (impulseSource == null) impulseSource = GetComponent<CinemachineImpulseSource>();
+        if (animator == null)
+        {
+            animator = GetComponentInChildren<Animator>(true);
+            if (animator == null && playerMovement != null) animator = playerMovement.Animator;
+            if (animator == null) animator = GetComponentInParent<Animator>();
+        }
+
+        if (attackPoint == null)
+        {
+            attackPoint = transform.Find("AttackPoint");
+            if (attackPoint == null) attackPoint = transform.Find("Hitbox");
+        }
+        if (rangedFirePoint == null)
+        {
+            rangedFirePoint = transform.Find("RangedFirePoint");
+            if (rangedFirePoint == null) rangedFirePoint = transform.Find("FirePoint");
+            if (rangedFirePoint == null) rangedFirePoint = transform.Find("MuzzlePoint");
+            if (rangedFirePoint == null) rangedFirePoint = attackPoint;
+        }
+
+        SetupMeleeHitboxColliders();
+
+        if (enemyLayers.value == 0)
+        {
+            int enemyLayer = LayerMask.NameToLayer("Enemy");
+            enemyLayers = (enemyLayer != -1) ? (1 << enemyLayer) : ~LayerMask.GetMask("Player", "Ignore Raycast", "UI");
+        }
+
+        EnsureModularComponents();
+        SetupAnimationEventReceiver();
+    }
+
+    private void EnsureModularComponents()
+    {
+        if (meleeExecutor == null) meleeExecutor = GetOrAddComponent<MeleeComboExecutor>();
+        if (defenseController == null) defenseController = GetOrAddComponent<PlayerDefenseController>();
+
+        if (combatContext == null)
+        {
+            combatContext = new PlayerCombatContext(
+                transform,
+                playerMovement,
+                playerStamina,
+                playerHealth,
+                this,
+                defenseController,
+                cachedLockOn,
+                stateMachine);
+            meleeExecutor.InitializeContext(combatContext);
+        }
+    }
+
+    private T GetOrAddComponent<T>() where T : Component
+    {
+        T comp = GetComponent<T>();
+        return comp != null ? comp : gameObject.AddComponent<T>();
+    }
+
+    private void Start()
+    {
+        SyncBaseAnimatorArchetype();
+    }
+
+    private void OnEnable()
+    {
+        if (inputReader == null) inputReader = GetComponent<PlayerInputReader>();
+        if (inputReader != null)
+        {
+            inputReader.OnAttackPressed += HandleAttackRequested;
+            inputReader.OnSkillPressed += HandleSkillRequested;
+        }
+    }
+
+    private void OnDisable()
+    {
+        if (inputReader != null)
+        {
+            inputReader.OnAttackPressed -= HandleAttackRequested;
+            inputReader.OnSkillPressed -= HandleSkillRequested;
+        }
+
+        if (isAttacking || isUsingSkill)
+        {
+            CancelCombat();
+        }
     }
 
     private void OnDestroy()
@@ -171,74 +300,6 @@ public class PlayerCombat : MonoBehaviour
             Destroy(runtimeRangedBeamPattern);
             runtimeRangedBeamPattern = null;
         }
-    }
-
-    // Public Properties
-    public bool InCombat => inCombat;
-    public bool IsAttacking => isAttacking;
-    public bool IsUsingSkill => isUsingSkill;
-    public float ActiveSkillCooldownRemaining => Mathf.Max(0f, nextSkillReadyTime - Time.time);
-    public bool IsSkillReady => enableActiveSkill && Time.time >= nextSkillReadyTime && !isUsingSkill;
-
-    public float ActiveSkillEffectiveCooldown
-    {
-        get
-        {
-            float baseCd = (GameProgressionManager.Instance != null && GameProgressionManager.Instance.ActiveCharacterData != null)
-                ? GameProgressionManager.Instance.ActiveCharacterData.skillCooldown
-                : activeSkillBaseCooldown;
-            float reduction = GameProgressionManager.Instance != null ? GameProgressionManager.Instance.BonusSkillCooldownReduction : 0f;
-            return Mathf.Max(1.0f, baseCd - reduction);
-        }
-    }
-
-    public CharacterCombatArchetype GetActiveArchetype()
-    {
-        if (forceRangedCasterMode) return CharacterCombatArchetype.RangedCaster;
-        if (GameProgressionManager.Instance == null) return CharacterCombatArchetype.MeleeStriker;
-        return GameProgressionManager.Instance.SelectedCharacterArchetype;
-    }
-
-    public bool IsRangedArchetype => GetActiveArchetype() == CharacterCombatArchetype.RangedCaster;
-
-    private void Awake()
-    {
-        playerMovement = GetComponent<PlayerMovement>() ?? GetComponentInParent<PlayerMovement>() ?? GetComponentInChildren<PlayerMovement>();
-        playerHealth = GetComponent<PlayerHealth>() ?? GetComponentInParent<PlayerHealth>();
-        stateMachine = GetComponent<PlayerStateMachine>() ?? gameObject.AddComponent<PlayerStateMachine>();
-        cachedLockOn = GetComponent<PlayerLockOn>() ?? GetComponentInParent<PlayerLockOn>();
-        animVfxController = GetComponent<AnimVFXController>() ?? gameObject.AddComponent<AnimVFXController>();
-        controller = GetComponent<CharacterController>() ?? GetComponentInParent<CharacterController>();
-
-        if (combatAudioSource == null) combatAudioSource = GetComponent<AudioSource>();
-        if (impulseSource == null) impulseSource = GetComponent<CinemachineImpulseSource>();
-        if (animator == null)
-            animator = GetComponentInChildren<Animator>(true) ?? (playerMovement != null ? playerMovement.Animator : null) ?? GetComponentInParent<Animator>();
-
-        if (attackPoint == null)
-            attackPoint = transform.Find("AttackPoint") ?? transform.Find("Hitbox");
-        if (rangedFirePoint == null)
-            rangedFirePoint = transform.Find("RangedFirePoint") ?? transform.Find("FirePoint") ?? transform.Find("MuzzlePoint") ?? attackPoint;
-
-        SetupMeleeHitboxColliders();
-
-        if (enemyLayers.value == 0)
-        {
-            int enemyLayer = LayerMask.NameToLayer("Enemy");
-            enemyLayers = (enemyLayer != -1) ? (1 << enemyLayer) : ~LayerMask.GetMask("Player", "Ignore Raycast");
-        }
-
-        SetupAnimationEventReceiver();
-    }
-
-    private void Start()
-    {
-        if (autoLockCursor)
-        {
-            Cursor.lockState = CursorLockMode.Locked;
-            Cursor.visible = false;
-        }
-        SyncBaseAnimatorArchetype();
     }
 
     private void SyncBaseAnimatorArchetype()
@@ -255,9 +316,15 @@ public class PlayerCombat : MonoBehaviour
             if (attackPoint != null && attackPoint.TryGetComponent<Collider>(out var col))
                 foundList.Add(col);
 
-            foreach (var c in GetComponentsInChildren<Collider>(true))
+            Collider[] childCols = GetComponentsInChildren<Collider>(true);
+            for (int i = 0; i < childCols.Length; i++)
             {
-                if (c != controller && (c.isTrigger || c.name.ToLower().Contains("hitbox") || c.name.ToLower().Contains("attack") || c.name.ToLower().Contains("weapon")))
+                Collider c = childCols[i];
+                if (c != null && c != controller &&
+                    (c.isTrigger ||
+                     c.name.IndexOf("hitbox", System.StringComparison.OrdinalIgnoreCase) >= 0 ||
+                     c.name.IndexOf("attack", System.StringComparison.OrdinalIgnoreCase) >= 0 ||
+                     c.name.IndexOf("weapon", System.StringComparison.OrdinalIgnoreCase) >= 0))
                 {
                     if (!foundList.Contains(c)) foundList.Add(c);
                 }
@@ -275,7 +342,8 @@ public class PlayerCombat : MonoBehaviour
                     hitboxes[i].enabled = false;
                     if (hitboxes[i].gameObject != gameObject)
                     {
-                        var forwarder = hitboxes[i].GetComponent<HitboxTriggerForwarder>() ?? hitboxes[i].gameObject.AddComponent<HitboxTriggerForwarder>();
+                        HitboxTriggerForwarder forwarder = hitboxes[i].GetComponent<HitboxTriggerForwarder>();
+                        if (forwarder == null) forwarder = hitboxes[i].gameObject.AddComponent<HitboxTriggerForwarder>();
                         forwarder.Initialize(this);
                     }
                 }
@@ -285,9 +353,9 @@ public class PlayerCombat : MonoBehaviour
 
     private void SetupAnimationEventReceiver()
     {
-        var animEventReceiver = GetComponent<PlayerAnimationEvents>()
-                             ?? GetComponentInChildren<PlayerAnimationEvents>(true)
-                             ?? GetComponentInParent<PlayerAnimationEvents>();
+        var animEventReceiver = GetComponent<PlayerAnimationEvents>();
+        if (animEventReceiver == null) animEventReceiver = GetComponentInChildren<PlayerAnimationEvents>(true);
+        if (animEventReceiver == null) animEventReceiver = GetComponentInParent<PlayerAnimationEvents>();
 
         if (animEventReceiver == null)
         {
@@ -296,36 +364,15 @@ public class PlayerCombat : MonoBehaviour
         }
     }
 
-    private void OnEnable()
-    {
-        if (playerMovement != null && playerMovement.InputActions != null)
-        {
-            playerMovement.InputActions.Player.Attack.performed += OnAttackPerformed;
-        }
-    }
-
-    private void OnDisable()
-    {
-        if (playerMovement != null && playerMovement.InputActions != null)
-        {
-            playerMovement.InputActions.Player.Attack.performed -= OnAttackPerformed;
-        }
-
-        if (isAttacking || isUsingSkill)
-        {
-            CancelCombat();
-        }
-    }
-
     private void Update()
     {
         if (Time.timeScale <= 0.01f) return;
-        if (BattleHUD.Instance != null && BattleHUD.Instance.IsSettingsOpen) return;
-        if (VNManager.Instance != null && VNManager.Instance.IsPlayingVN) return;
+        if (!CursorFocusService.IsGameplayInputAllowed) return;
         if (playerHealth != null && playerHealth.IsDead) return;
 
         HandleCombatStanceTimer();
-        CheckDirectCombatInputs();
+        UpdateActiveSkillTimers();
+        ConsumeBufferedCombatInputs();
         UpdateAttackWatchdog();
 
         if (!IsRangedArchetype && isMeleeHitboxActive)
@@ -334,112 +381,91 @@ public class PlayerCombat : MonoBehaviour
         }
     }
 
-    private void CheckDirectCombatInputs()
+    private void HandleAttackRequested()
     {
-        if (EventSystem.current != null && EventSystem.current.IsPointerOverGameObject())
-        {
-            isMousePotentialAttack = false;
-            return;
-        }
+        if (!CanProcessCombatClick()) return;
+        TryExecuteAttackOrCounter();
+    }
 
-#if ENABLE_INPUT_SYSTEM
-        if (enableActiveSkill)
-        {
-            bool skillPressed = (Keyboard.current != null && (Keyboard.current.eKey.wasPressedThisFrame || Keyboard.current.fKey.wasPressedThisFrame))
-                             || (Gamepad.current != null && Gamepad.current.buttonNorth.wasPressedThisFrame)
-                             || (allowRightClickSkill && Mouse.current != null && Mouse.current.rightButton.wasPressedThisFrame);
+    private void HandleSkillRequested()
+    {
+        if (!CursorFocusService.IsGameplayInputAllowed) return;
+        TryPerformActiveSkill();
+    }
 
-            if (skillPressed)
+    private void ConsumeBufferedCombatInputs()
+    {
+        if (inputReader == null) return;
+
+        if (inputReader.HasBufferedSkill && IsSkillReady)
+        {
+            if (TryPerformActiveSkill())
             {
-                TryPerformActiveSkill();
+                inputReader.ConsumeBufferedSkill();
                 return;
             }
         }
 
-        if (Mouse.current != null && Mouse.current.rightButton.isPressed)
+        if (inputReader.HasBufferedAttack && CanProcessCombatClick())
         {
-            isMousePotentialAttack = false;
-            return;
-        }
-
-        if (allowLeftClickAttack && Mouse.current != null)
-        {
-            if (Cursor.lockState == CursorLockMode.Locked)
+            if (TryExecuteAttackOrCounter())
             {
-                if (Mouse.current.leftButton.wasPressedThisFrame)
-                {
-                    PerformBasicAttack();
-                    return;
-                }
+                inputReader.ConsumeBufferedAttack();
             }
-            else
+        }
+    }
+
+    private bool CanProcessCombatClick()
+    {
+        if (!CursorFocusService.IsGameplayInputAllowed) return false;
+        if (Cursor.lockState != CursorLockMode.Locked &&
+            EventSystem.current != null &&
+            EventSystem.current.IsPointerOverGameObject())
+        {
+            return false;
+        }
+        return true;
+    }
+
+    private bool TryExecuteAttackOrCounter()
+    {
+        // Priority 1: Invincible Counter-Riposte / Dodge-Counter when Counter Window is active!
+        if (!IsRangedArchetype && defenseController != null && defenseController.IsCounterWindowActive)
+        {
+            if (defenseController.TryExecuteCounterAttack(GetEffectiveBaseAttack(), ResolveThemeColor()))
             {
-                if (Mouse.current.leftButton.wasPressedThisFrame)
-                {
-                    mouseDownPosition = Mouse.current.position.ReadValue();
-                    mouseDownTime = Time.time;
-                    isMousePotentialAttack = true;
-                }
-                else if (Mouse.current.leftButton.isPressed && isMousePotentialAttack)
-                {
-                    if (Vector2.Distance(Mouse.current.position.ReadValue(), mouseDownPosition) > dragThreshold)
-                        isMousePotentialAttack = false;
-                }
-                else if (Mouse.current.leftButton.wasReleasedThisFrame && isMousePotentialAttack)
-                {
-                    if (Time.time - mouseDownTime <= 0.3f)
-                    {
-                        PerformBasicAttack();
-                        isMousePotentialAttack = false;
-                        return;
-                    }
-                    isMousePotentialAttack = false;
-                }
+                EnterCombatState();
+                return true;
             }
         }
 
-        if ((Gamepad.current != null && (Gamepad.current.buttonWest.wasPressedThisFrame || Gamepad.current.rightTrigger.wasPressedThisFrame))
-            || (Keyboard.current != null && Keyboard.current.jKey.wasPressedThisFrame))
-        {
-            PerformBasicAttack();
-            return;
-        }
-#endif
-    }
-
-    private void OnAttackPerformed(InputAction.CallbackContext context)
-    {
-        if (Time.timeScale <= 0.01f) return;
-        if (BattleHUD.Instance != null && BattleHUD.Instance.IsSettingsOpen) return;
-        if (VNManager.Instance != null && VNManager.Instance.IsPlayingVN) return;
-        if (playerHealth != null && playerHealth.IsDead) return;
-
-        if (context.control != null && (context.control.device is Mouse || context.control.device is Touchscreen || context.control.device is Pointer))
-            return;
-        if (context.control != null && (context.control.name == "f" || context.control.name == "e"))
-            return;
-        PerformBasicAttack();
+        return TryPerformBasicAttack();
     }
 
     // =========================================================================
-    // BASIC ATTACK DISPATCHER (MELEE vs RANGED — STRICT NON-OVERLAP)
+    // BASIC ATTACK DISPATCHER (MELEE vs RANGED)
     // =========================================================================
 
-    public void PerformAttack() => PerformBasicAttack();
+    public void PerformAttack() => TryPerformBasicAttack();
+    public void PerformBasicAttack() => TryPerformBasicAttack();
 
-    public void PerformBasicAttack()
+    public bool TryPerformBasicAttack()
     {
-        if (playerHealth != null && playerHealth.IsDead) return;
-        if (isUsingSkill) return;
-        if (playerMovement != null && playerMovement.IsDodging) return;
-        if (Time.time < lastAttackTime + attackCooldown) return;
-        if (stateMachine != null && !stateMachine.TryTransitionTo(PlayerStateType.Attack)) return;
+        if (playerHealth != null && playerHealth.IsDead) return false;
+        if (isUsingSkill) return false;
+        if (playerMovement != null && playerMovement.IsDodging) return false;
+        if (Time.time < lastAttackTime + attackCooldown) return false;
+        if (stateMachine != null && !stateMachine.TryTransitionTo(PlayerStateType.Attack)) return false;
 
-        if (Time.time - lastAttackTime > 1.15f)
+        defenseController?.StopGuarding();
+
+        float resetTimeout = meleeExecutor != null ? meleeExecutor.ComboResetTimeout : 1.15f;
+        if (Time.time - lastAttackTime > resetTimeout)
             comboStepCounter = 0;
 
+        int maxSteps = (!IsRangedArchetype && meleeExecutor != null) ? meleeExecutor.ComboStepCount : 3;
         lastAttackTime = Time.time;
-        comboStepCounter = (comboStepCounter % 3) + 1;
+        comboStepCounter = (comboStepCounter % maxSteps) + 1;
         isAttacking = true;
         isMeleeHitboxActive = false;
         damagedTargets.Clear();
@@ -452,43 +478,41 @@ public class PlayerCombat : MonoBehaviour
         else
             BeginMeleeAttack();
 
-        CancelInvoke(nameof(ResetAttack));
-        Invoke(nameof(ResetAttack), 0.65f);
+        float activeAnimSpeed = animator != null ? Mathf.Max(0.4f, animator.speed) : 1.0f;
+        float baseSafetyWindow = IsRangedArchetype ? 1.10f : (meleeExecutor != null ? meleeExecutor.BaseSafetyWatchdog : 1.48f);
+        attackSafetyTimer = Mathf.Clamp(baseSafetyWindow / activeAnimSpeed, 0.55f, 1.95f);
+        return true;
     }
 
     // =========================================================================
-    // MELEE
+    // MELEE (DELEGATED TO MODULAR MELEECOMBOEXECUTOR)
     // =========================================================================
 
     private void BeginMeleeAttack()
     {
         CharacterCombatArchetype arch = GetActiveArchetype();
+        Transform lockTarget = cachedLockOn != null ? cachedLockOn.CurrentTarget : null;
+
+        MeleeStepRuntimeParams stepParams = meleeExecutor != null
+            ? meleeExecutor.BeginComboStep(comboStepCounter, attackRadius, enemyLayers, lockTarget, arch)
+            : new MeleeStepRuntimeParams
+            {
+                stepIndex = comboStepCounter - 1,
+                animSpeed = (arch == CharacterCombatArchetype.HeavyBreaker) ? heavyBreakerAnimSpeed : meleeStrikerAnimSpeed,
+                damageMultiplier = IsHeavyComboFinisher() ? heavyFinisherDamageMultiplier : 1.0f,
+                staggerMultiplier = (arch == CharacterCombatArchetype.HeavyBreaker) ? heavyBreakerStaggerMultiplier : 1.0f,
+                hitRadius = (arch == CharacterCombatArchetype.HeavyBreaker) ? attackRadius * heavyBreakerRadiusMultiplier : attackRadius,
+                lungeDistance = meleeStrikerLungeDistance,
+                lungeDuration = 0.11f
+            };
 
         if (animator != null)
         {
-            animator.speed = (arch == CharacterCombatArchetype.HeavyBreaker) ? heavyBreakerAnimSpeed : meleeStrikerAnimSpeed;
+            animator.speed = Mathf.Max(0.4f, stepParams.animSpeed);
             PlayerAnimID.SafeSetInt(animator, PlayerAnimID.ComboStep, comboStepCounter);
             PlayerAnimID.SafeSetInt(animator, PlayerAnimID.ArchetypeID, (int)arch);
             PlayerAnimID.SafeResetTrigger(animator, PlayerAnimID.Attack);
             PlayerAnimID.SafeSetTrigger(animator, PlayerAnimID.Attack);
-        }
-
-        if (arch == CharacterCombatArchetype.MeleeStriker && controller != null && controller.enabled && meleeStrikerLungeDistance > 0.05f)
-        {
-            Vector3 lungeDir = transform.forward;
-            if (cachedLockOn != null && cachedLockOn.CurrentTarget != null)
-            {
-                Vector3 toTarget = cachedLockOn.CurrentTarget.position - transform.position;
-                toTarget.y = 0f;
-                if (toTarget.magnitude > 1.25f)
-                {
-                    lungeDir = toTarget.normalized;
-                    transform.rotation = Quaternion.LookRotation(lungeDir);
-                }
-                else lungeDir = Vector3.zero;
-            }
-            if (lungeDir.sqrMagnitude > 0.01f)
-                controller.Move(lungeDir * meleeStrikerLungeDistance);
         }
     }
 
@@ -516,8 +540,11 @@ public class PlayerCombat : MonoBehaviour
 
         ScanMeleeHitboxAndDealDamage();
 
-        // Optional Melee-Hybrid Pattern (e.g. SlashWaveCrescent on Finisher) — strictly guarded by ArchetypeMask!
+        // Optional Melee-Hybrid Pattern (e.g. SlashWaveCrescent on Finisher)
         CombatSkillPattern_SO stepPattern = ResolveComboPattern(comboStepCounter - 1);
+        if (stepPattern == null && meleeExecutor != null)
+            stepPattern = meleeExecutor.GetStepPattern(comboStepCounter);
+
         if (stepPattern != null && stepPattern.IsAllowedFor(GetActiveArchetype(), false))
         {
             ExecuteResolvedPattern(stepPattern, GetEffectiveBaseAttack());
@@ -530,9 +557,9 @@ public class PlayerCombat : MonoBehaviour
             ? attackPoint.position
             : transform.position + transform.forward * 1.1f + Vector3.up * 1.0f;
 
-        float radius = (GetActiveArchetype() == CharacterCombatArchetype.HeavyBreaker)
-            ? attackRadius * heavyBreakerRadiusMultiplier
-            : attackRadius;
+        float radius = meleeExecutor != null && meleeExecutor.CurrentStepParams.hitRadius > 0.1f
+            ? meleeExecutor.CurrentStepParams.hitRadius
+            : ((GetActiveArchetype() == CharacterCombatArchetype.HeavyBreaker) ? attackRadius * heavyBreakerRadiusMultiplier : attackRadius);
 
         if (hitboxes != null)
         {
@@ -562,37 +589,47 @@ public class PlayerCombat : MonoBehaviour
     {
         if (!isMeleeHitboxActive || other == null || other.transform.root == transform.root) return;
 
-        var damageable = other.GetComponentInParent<IDamageable>()
-                      ?? other.GetComponent<IDamageable>()
-                      ?? other.GetComponentInChildren<IDamageable>();
+        IDamageable damageable = other.GetComponentInParent<IDamageable>();
+        if (damageable == null) damageable = other.GetComponent<IDamageable>();
+        if (damageable == null || damageable.IsDead || !damagedTargets.Add(damageable)) return;
 
-        if (damageable != null && !damageable.IsDead && damagedTargets.Add(damageable))
-        {
-            bool isHeavyFinisher = IsHeavyComboFinisher();
-            float baseAtk = GetEffectiveBaseAttack();
-            float finalDamage = isHeavyFinisher ? baseAtk * heavyFinisherDamageMultiplier : baseAtk;
-            float staggerMult = (GetActiveArchetype() == CharacterCombatArchetype.HeavyBreaker)
-                ? heavyBreakerStaggerMultiplier
-                : 1.0f;
+        bool isHeavyFinisher = IsHeavyComboFinisher();
+        float baseAtk = GetEffectiveBaseAttack();
 
-            Vector3 hitPoint = VFXAnchorRig.ResolvePosition(other.transform.root, VFXSpawnAnchor.CenterBody);
-            if (damageable is EnemyController enemyCtrl)
-                enemyCtrl.TakeDamage(finalDamage, hitPoint, staggerMult);
-            else
-                damageable.TakeDamage(finalDamage, hitPoint);
-            Color meleeColor = (GameProgressionManager.Instance != null && GameProgressionManager.Instance.ActiveCharacterData != null)
-                ? GameProgressionManager.Instance.ActiveCharacterData.themeColor
-                : new Color(0.95f, 0.35f, 0.80f, 1f);
-            UniversalVFXManager.SpawnAtPoint(VFXEventType.MeleeHit, hitPoint, transform.rotation, null, meleeColor, isHeavyFinisher ? 1.35f : 0.95f);
-            PlayCombatSfx(
-                isHeavyFinisher && heavyFinisherSfx != null ? heavyFinisherSfx : hitEnemySfx,
-                isHeavyFinisher ? 1.0f : 0.85f,
-                isHeavyFinisher ? AudioKeys.Combat_HeavyHit : AudioKeys.Combat_HitImpact);
+        float dmgMult = meleeExecutor != null && meleeExecutor.CurrentStepParams.damageMultiplier > 0.1f
+            ? meleeExecutor.CurrentStepParams.damageMultiplier
+            : (isHeavyFinisher ? heavyFinisherDamageMultiplier : 1.0f);
 
-            HitStopManager.Trigger(hitStopDuration, hitStopTimeScale);
-            if (impulseSource != null)
-                impulseSource.GenerateImpulse(isHeavyFinisher ? heavyComboShakeForce : normalHitShakeForce);
-        }
+        float staggerMult = meleeExecutor != null && meleeExecutor.CurrentStepParams.staggerMultiplier > 0.1f
+            ? meleeExecutor.CurrentStepParams.staggerMultiplier
+            : ((GetActiveArchetype() == CharacterCombatArchetype.HeavyBreaker) ? heavyBreakerStaggerMultiplier : 1.0f);
+
+        Vector3 hitPoint = VFXAnchorRig.ResolvePosition(other.transform.root, VFXSpawnAnchor.CenterBody);
+        DamageInfo info = DamageInfo.CreateBasic(
+            baseAtk * dmgMult,
+            hitPoint,
+            gameObject,
+            staggerMult,
+            isHeavyFinisher ? AttackKind.Finisher : AttackKind.BasicMelee,
+            DefenseFlags.StandardMelee);
+
+        meleeExecutor?.ModifyOutgoingDamage(ref info);
+        DamageResult result = damageable.ReceiveDamage(in info);
+        meleeExecutor?.NotifyHitConfirmed(in info, in result);
+
+        Color meleeColor = ResolveThemeColor();
+        UniversalVFXManager.SpawnAtPoint(VFXEventType.MeleeHit, hitPoint, transform.rotation, null, meleeColor, isHeavyFinisher ? 1.35f : 0.95f);
+        PlayCombatSfx(
+            isHeavyFinisher && heavyFinisherSfx != null ? heavyFinisherSfx : hitEnemySfx,
+            isHeavyFinisher ? 1.0f : 0.85f,
+            isHeavyFinisher ? AudioKeys.Combat_HeavyHit : AudioKeys.Combat_HitImpact);
+
+        float stepHitStop = meleeExecutor != null ? meleeExecutor.GetStepHitStop(comboStepCounter, hitStopDuration) : hitStopDuration;
+        float stepShake = meleeExecutor != null ? meleeExecutor.GetStepShakeForce(comboStepCounter, normalHitShakeForce, heavyComboShakeForce) : (isHeavyFinisher ? heavyComboShakeForce : normalHitShakeForce);
+
+        HitStopManager.Trigger(stepHitStop, hitStopTimeScale);
+        if (impulseSource != null && stepShake > 0.001f)
+            impulseSource.GenerateImpulse(stepShake);
     }
 
     // =========================================================================
@@ -624,7 +661,6 @@ public class PlayerCombat : MonoBehaviour
         if (Time.time < lastRangedShotTime + rangedShotCooldown) return;
         lastRangedShotTime = Time.time;
 
-        // 1. Check Data-Driven Combo Pattern first
         CombatSkillPattern_SO stepPattern = ResolveComboPattern(comboStepCounter - 1);
         if (stepPattern != null && stepPattern.IsAllowedFor(GetActiveArchetype(), false))
         {
@@ -632,7 +668,6 @@ public class PlayerCombat : MonoBehaviour
             return;
         }
 
-        // 2. Fallback to Pooled UniversalVFXManager Projectile (Zero Material Leak!)
         PlayCombatSfx(swingSfx, 0.8f, AudioKeys.Combat_RangedCast);
 
         Vector3 spawnPos = GetFireOrigin();
@@ -641,7 +676,6 @@ public class PlayerCombat : MonoBehaviour
 
         float baseAtk = GetEffectiveBaseAttack();
         int count = Mathf.Max(1, customCount);
-        // Split total damageMultiplier cleanly across multi-shot volleys so multi-bolt finishers never multiply total DPS unfairly
         float perShotMult = (count > 1) ? (damageMultiplier / count) : damageMultiplier;
         float directDmg = baseAtk * perShotMult;
         float splashDmg = directDmg * 0.5f;
@@ -684,7 +718,7 @@ public class PlayerCombat : MonoBehaviour
     }
 
     // =========================================================================
-    // SKILL (DATA-DRIVEN 22 PATTERNS OR LEGACY FALLBACK)
+    // ACTIVE SKILL (ZERO-GC TIMER — NO COROUTINE / WAITFORSECONDS ALLOCATION)
     // =========================================================================
 
     public bool TryPerformActiveSkill()
@@ -695,6 +729,7 @@ public class PlayerCombat : MonoBehaviour
         if (Time.time < nextSkillReadyTime) return false;
         if (stateMachine != null && !stateMachine.TryTransitionTo(PlayerStateType.Skill)) return false;
 
+        defenseController?.StopGuarding();
         CancelAttackOnly();
 
         nextSkillReadyTime = Time.time + ActiveSkillEffectiveCooldown;
@@ -709,34 +744,42 @@ public class PlayerCombat : MonoBehaviour
         {
             animator.speed = skillPat != null ? Mathf.Max(0.4f, skillPat.animatorSpeedMultiplier) : 1.15f;
             PlayerAnimID.SafeResetTrigger(animator, PlayerAnimID.Attack);
-            if (skillPat != null && !string.IsNullOrEmpty(skillPat.animatorTriggerName))
-                animator.SetTrigger(skillPat.animatorTriggerName);
+            int customTrigHash = skillPat != null ? skillPat.GetAnimatorTriggerHash() : 0;
+            if (customTrigHash != 0)
+                PlayerAnimID.SafeSetTrigger(animator, customTrigHash);
             else
                 PlayerAnimID.SafeSetTrigger(animator, PlayerAnimID.Skill);
         }
 
-        if (activeSkillCoroutine != null) StopCoroutine(activeSkillCoroutine);
-        activeSkillCoroutine = StartCoroutine(ActiveSkillRoutine());
-        return true;
-    }
-
-    private IEnumerator ActiveSkillRoutine()
-    {
-        float impactWait = Mathf.Max(0.05f, activeSkillImpactDelay);
-        yield return new WaitForSeconds(impactWait);
-        if (!hasTriggeredSkillImpact) ExecuteActiveSkillImpact();
-
-        CombatSkillPattern_SO skillPat = ResolveActiveSkillPattern();
+        skillImpactFallbackTimer = Mathf.Max(0.05f, activeSkillImpactDelay);
         float totalLockout = activeSkillDuration;
         if (skillPat != null && skillPat.ResolveEffectiveCategory() == SkillDeliveryCategory.Beam)
         {
             totalLockout = Mathf.Max(activeSkillDuration, skillPat.windupOrDelayDuration + (skillPat.activeDuration * 0.75f));
         }
+        skillLockoutRemainingTimer = Mathf.Max(skillImpactFallbackTimer + 0.1f, totalLockout);
+        return true;
+    }
 
-        float remaining = Mathf.Max(0.1f, totalLockout - impactWait);
-        yield return new WaitForSeconds(remaining);
+    private void UpdateActiveSkillTimers()
+    {
+        if (!isUsingSkill) return;
 
-        EndActiveSkillState();
+        float dt = Time.deltaTime;
+        if (!hasTriggeredSkillImpact)
+        {
+            skillImpactFallbackTimer -= dt;
+            if (skillImpactFallbackTimer <= 0f)
+            {
+                ExecuteActiveSkillImpact();
+            }
+        }
+
+        skillLockoutRemainingTimer -= dt;
+        if (skillLockoutRemainingTimer <= 0f)
+        {
+            EndActiveSkillState();
+        }
     }
 
     public void TriggerSkillImpactFromAnim()
@@ -752,7 +795,6 @@ public class PlayerCombat : MonoBehaviour
 
         float baseAtk = GetEffectiveBaseAttack();
 
-        // 1. Unified 22-Pattern Active Skill (works for Melee, Ranged, Beam, Area/Dash without overlap!)
         CombatSkillPattern_SO skillPat = ResolveActiveSkillPattern();
         if (skillPat != null && skillPat.IsAllowedFor(GetActiveArchetype(), false))
         {
@@ -762,16 +804,11 @@ public class PlayerCombat : MonoBehaviour
             return;
         }
 
-        // 2. Legacy Fallback
-        float skillMult = (GameProgressionManager.Instance != null && GameProgressionManager.Instance.ActiveCharacterData != null)
-            ? GameProgressionManager.Instance.ActiveCharacterData.skillDamageMultiplier
-            : activeSkillDamageMultiplier;
-
+        float skillMult = activeSkillDamageMultiplier;
         PlayCombatSfx(heavyFinisherSfx != null ? heavyFinisherSfx : swingSfx, 1.0f, AudioKeys.Combat_SkillCast);
 
         if (IsRangedArchetype)
         {
-            // Ranged Active Skill: Multi-Tick Pooled Beam Attack keeping total burst equal to skillMult (~2.4x total)
             LaunchFallbackRangedBeamSkill(baseAtk, skillMult);
             if (impulseSource != null) impulseSource.GenerateImpulse(heavyComboShakeForce);
         }
@@ -782,9 +819,7 @@ public class PlayerCombat : MonoBehaviour
 
             bool useLightning = useWhiteBlueLightningVFX
                 || (GameProgressionManager.Instance != null && GameProgressionManager.Instance.ActiveCharacterData != null && GameProgressionManager.Instance.ActiveCharacterData.useWhiteBlueLightningVFX);
-            Color skillCol = (GameProgressionManager.Instance != null && GameProgressionManager.Instance.ActiveCharacterData != null)
-                ? GameProgressionManager.Instance.ActiveCharacterData.themeColor
-                : new Color(1.0f, 0.25f, 0.65f, 1f);
+            Color skillCol = ResolveThemeColor();
 
             UniversalVFXManager.SpawnAtPoint(VFXEventType.SkillAoE, burstCenter, transform.rotation, activeSkillVFXPrefab, skillCol, 1.35f, useLightning, false);
 
@@ -794,15 +829,22 @@ public class PlayerCombat : MonoBehaviour
             {
                 Collider col = hitBuffer[i];
                 if (col == null || col.transform.root == transform.root) continue;
-                var dmgTarget = col.GetComponentInParent<IDamageable>() ?? col.GetComponent<IDamageable>();
+                IDamageable dmgTarget = col.GetComponentInParent<IDamageable>();
+                if (dmgTarget == null) dmgTarget = col.GetComponent<IDamageable>();
                 if (dmgTarget != null && !dmgTarget.IsDead && damagedTargets.Add(dmgTarget))
                 {
                     float skillStaggerMult = Mathf.Max(1.0f, meleeSkillStaggerMultiplier);
                     Vector3 hitPt = col.ClosestPoint(burstCenter);
-                    if (dmgTarget is EnemyController enemyCtrl)
-                        enemyCtrl.TakeDamage(finalSkillDmg, hitPt, skillStaggerMult);
-                    else
-                        dmgTarget.TakeDamage(finalSkillDmg, hitPt);
+                    DamageInfo skillInfo = DamageInfo.CreateBasic(
+                        finalSkillDmg,
+                        hitPt,
+                        gameObject,
+                        skillStaggerMult,
+                        AttackKind.Skill,
+                        DefenseFlags.None);
+                    meleeExecutor?.ModifyOutgoingDamage(ref skillInfo);
+                    DamageResult res = dmgTarget.ReceiveDamage(in skillInfo);
+                    meleeExecutor?.NotifyHitConfirmed(in skillInfo, in res);
                 }
             }
 
@@ -822,10 +864,6 @@ public class PlayerCombat : MonoBehaviour
         bool useLightning = useWhiteBlueLightningVFX
             || (GameProgressionManager.Instance != null && GameProgressionManager.Instance.ActiveCharacterData != null && GameProgressionManager.Instance.ActiveCharacterData.useWhiteBlueLightningVFX);
 
-        Color themeCol = (GameProgressionManager.Instance != null && GameProgressionManager.Instance.ActiveCharacterData != null)
-            ? GameProgressionManager.Instance.ActiveCharacterData.themeColor
-            : new Color(0.35f, 0.85f, 1.0f, 1.0f);
-
         runtimeRangedBeamPattern.deliveryCategory = SkillDeliveryCategory.Beam;
         runtimeRangedBeamPattern.patternPreset = CombatPatternPreset.ContinuousChannelBeam;
         runtimeRangedBeamPattern.allowedArchetypes = SkillArchetypeMask.RangedCaster;
@@ -840,7 +878,7 @@ public class PlayerCombat : MonoBehaviour
         runtimeRangedBeamPattern.mainBodyVFXPrefab = activeSkillVFXPrefab;
         runtimeRangedBeamPattern.impactVFXPrefab = rangedImpactVFXPrefab;
         runtimeRangedBeamPattern.useWhiteBlueLightningVFX = useLightning;
-        runtimeRangedBeamPattern.themeColor = themeCol;
+        runtimeRangedBeamPattern.themeColor = ResolveThemeColor();
         runtimeRangedBeamPattern.visualScale = 1.0f;
 
         ExecuteResolvedPattern(runtimeRangedBeamPattern, baseAtk);
@@ -849,8 +887,9 @@ public class PlayerCombat : MonoBehaviour
     private void EndActiveSkillState()
     {
         isUsingSkill = false;
+        skillImpactFallbackTimer = 0f;
+        skillLockoutRemainingTimer = 0f;
         stateMachine?.ReturnToLocomotionIfState(PlayerStateType.Skill);
-        activeSkillCoroutine = null;
         if (animator != null) animator.speed = 1.0f;
         if (playerMovement != null) playerMovement.CanMove = true;
     }
@@ -921,14 +960,15 @@ public class PlayerCombat : MonoBehaviour
         {
             Collider c = hitBuffer[i];
             if (c == null || c.transform.root == transform.root) continue;
-            var dmg = c.GetComponentInParent<IDamageable>() ?? c.GetComponent<IDamageable>();
+            IDamageable dmg = c.GetComponentInParent<IDamageable>();
+            if (dmg == null) dmg = c.GetComponent<IDamageable>();
             if (dmg == null || dmg.IsDead) continue;
 
             Transform candidate = (dmg is MonoBehaviour mb) ? mb.transform : c.transform;
             Vector3 toEnemy = candidate.position - transform.position;
             toEnemy.y = 0f;
             float dist = toEnemy.magnitude;
-            if (dist > 0.2f && Vector3.Angle(transform.forward, toEnemy.normalized) <= 65f && dist < bestDist)
+            if (dist > 0.2f && Vector3.Angle(transform.forward, toEnemy / dist) <= 65f && dist < bestDist)
             {
                 bestDist = dist;
                 best = candidate;
@@ -943,6 +983,7 @@ public class PlayerCombat : MonoBehaviour
 
     public void hit(int hitIndex = 0)
     {
+        if (playerHealth != null && playerHealth.IsDead) return;
         if (IsRangedArchetype)
         {
             bool isFinisher = IsHeavyComboFinisher();
@@ -958,6 +999,9 @@ public class PlayerCombat : MonoBehaviour
 
     public void shoot(int volleyMode = 0)
     {
+        if (playerHealth != null && playerHealth.IsDead) return;
+        if (!IsRangedArchetype) return;
+
         bool isFinisher = (volleyMode >= 3 || IsHeavyComboFinisher());
         int shots = isFinisher ? rangedFinisherProjectileCount : 1;
         float totalMult = isFinisher ? rangedFinisherTotalDamageMultiplier : 1.0f;
@@ -967,6 +1011,8 @@ public class PlayerCombat : MonoBehaviour
     public void end()
     {
         isMeleeHitboxActive = false;
+        meleeExecutor?.EndComboStep();
+
         if (hitboxes != null)
         {
             for (int i = 0; i < hitboxes.Length; i++)
@@ -974,10 +1020,12 @@ public class PlayerCombat : MonoBehaviour
         }
 
         isAttacking = false;
+        attackSafetyTimer = 0f;
         if (!isUsingSkill)
         {
             stateMachine?.ReturnToLocomotionIfState(PlayerStateType.Attack);
-            if (playerMovement != null) playerMovement.CanMove = true;
+            if (playerMovement != null && stateMachine != null && stateMachine.IsInLocomotion)
+                playerMovement.CanMove = true;
             if (animator != null) animator.speed = 1.0f;
         }
     }
@@ -986,19 +1034,16 @@ public class PlayerCombat : MonoBehaviour
 
     private void CancelAttackOnly()
     {
-        CancelInvoke(nameof(ResetAttack));
+        attackSafetyTimer = 0f;
         end();
     }
 
     public void CancelCombat()
     {
         animVfxController?.CancelInterruptibleVFX();
-        CancelInvoke(nameof(ResetAttack));
-        if (activeSkillCoroutine != null)
-        {
-            StopCoroutine(activeSkillCoroutine);
-            activeSkillCoroutine = null;
-        }
+        attackSafetyTimer = 0f;
+        skillImpactFallbackTimer = 0f;
+        skillLockoutRemainingTimer = 0f;
         isUsingSkill = false;
         end();
         if (animator != null)
@@ -1018,6 +1063,13 @@ public class PlayerCombat : MonoBehaviour
         if (GameProgressionManager.Instance != null && GameProgressionManager.Instance.HasSelectedCharacter)
             return GameProgressionManager.Instance.TotalEffectiveAtk;
         return damage + (GameProgressionManager.Instance != null ? GameProgressionManager.Instance.BonusAttackDamage : 0f);
+    }
+
+    private Color ResolveThemeColor()
+    {
+        if (GameProgressionManager.Instance != null && GameProgressionManager.Instance.ActiveCharacterData != null)
+            return GameProgressionManager.Instance.ActiveCharacterData.themeColor;
+        return new Color(0.95f, 0.35f, 0.80f, 1f);
     }
 
     private bool IsHeavyComboFinisher() => comboStepCounter >= 3 || currentHitIndex >= 3;
@@ -1047,6 +1099,15 @@ public class PlayerCombat : MonoBehaviour
 
     private void UpdateAttackWatchdog()
     {
+        if (isAttacking && attackSafetyTimer > 0f)
+        {
+            attackSafetyTimer -= Time.deltaTime;
+            if (attackSafetyTimer <= 0f)
+            {
+                end();
+            }
+        }
+
         if (playerMovement == null) return;
         if (playerHealth != null && playerHealth.IsDead) return;
         if (playerMovement.IsDodging) return;
@@ -1078,18 +1139,3 @@ public class PlayerCombat : MonoBehaviour
         }
     }
 }
-
-/* ============================================================================
- * คำอธิบายการทำงานของโค้ดในไฟล์ PlayerCombat.cs (Clean Headers + 22-Pattern Ready)
- * (ส่วนนี้เป็นคอมเมนต์ล้วน 100% — คอมไพเลอร์และระบบเกมจะไม่นำไปรันเด็ดขาด)
- * ============================================================================
- *
- * 1. จัดระเบียบ Inspector ใหม่ให้เรียบง่าย (Base / Melee / Ranged / Skill / Patterns / Input / Game Feel):
- *    - คงชื่อฟิลด์หลักทั้งหมดไว้เพื่อให้ PlayerCharacterLoader.cs ผูกค่าผ่าน Reflection ได้ 100%
- *
- * 2. ปิดจุดรั่วและเชื่อมต่อระบบ 22 แพตเทิร์น (#debug + #code):
- *    - ลบจุดสร้าง PrimitiveType.Sphere + rend.material.color ที่ทำให้ GPU Material รั่ว เปลี่ยนเป็นเรียกผ่าน
- *      UniversalVFXManager.SpawnProjectile(...) และ ExecuteSkillPattern(...) ที่ใช้ ObjectPool ทั้งหมด
- *    - Cache PlayerLockOn ใน Awake() ลดการเรียก GetComponent ซ้ำระหว่างต่อสู้
- *    - ตรวจสิทธิ์ pattern.IsAllowedFor(...) ก่อนยิงทุกครั้ง เพื่อไม่ให้สกิลสายใกล้และสายไกลทำงานทับกัน
- * ============================================================================ */

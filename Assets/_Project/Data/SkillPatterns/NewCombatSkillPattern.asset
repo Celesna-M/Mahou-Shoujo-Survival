@@ -59,7 +59,7 @@ MonoBehaviour:
   themeColor: {r: 0.35, g: 0.85, b: 1, a: 1}
   visualScale: 1
   trailDetachDelay: 0.45
-  castSfx: {fileID: 0}
-  impactSfx: {fileID: 0}
+  castSfx: {fileID: 8300000, guid: 962eff965982f4143b52405bd5a63c07, type: 3}
+  impactSfx: {fileID: 8300000, guid: 68d3182037a7afc498c958a1831271f3, type: 3}
   hitStopDuration: 0.04
   shakeIntensity: 0.3

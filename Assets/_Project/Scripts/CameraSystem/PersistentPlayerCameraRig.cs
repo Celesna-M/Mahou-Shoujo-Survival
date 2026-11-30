@@ -4,13 +4,12 @@ using UnityEngine;
 using UnityEngine.SceneManagement;
 
 /// <summary>
-/// CameraSystem: Persistent Cross-Stage Player Camera Rig (DontDestroyOnLoad Singleton).
+/// CameraSystem: Build-Proof Persistent Cross-Stage Player Camera Rig (DontDestroyOnLoad Singleton).
 /// - Survives across all combat stages without being destroyed.
-/// - Automatically sleeps (disables RigContent) in non-combat UI scenes (MainMenu, The Lobby, StageMap).
-/// - Automatically disables duplicate scene-local Cameras, AudioListeners, and CinemachineCameras in combat stages.
-/// - Dynamically binds to any newly spawned character (existing or future) via event, explicit API, or Player tag fallback.
-/// - Re-links PlayerMovement, PlayerLockOn, and PlayerStateMachine automatically.
-/// - Syncs live MouseSensitivity from GameProgressionManager to CinemachineInputAxisController while preserving axis inversion.
+/// - Cleanly sleeps in non-combat UI scenes (MainMenu, The Lobby, StageMap) with failsafe disabling of child cameras.
+/// - Drives CinemachineOrbitalFollow with 100% FPS-independent Mouse Delta (no deltaTime bug / no 0.2s smoothing)
+///   AND deadzone-filtered Gamepad Right Stick with independent Mouse/Gamepad sensitivity & Y-inversion.
+/// - Dynamically binds to any spawned character once per stage (no double-bind camera pop).
 /// </summary>
 [DefaultExecutionOrder(-200)]
 public class PersistentPlayerCameraRig : MonoBehaviour
@@ -18,7 +17,7 @@ public class PersistentPlayerCameraRig : MonoBehaviour
     public static PersistentPlayerCameraRig Instance { get; private set; }
 
     [Header("1. Rig Container & Core References")]
-    [Tooltip("Child container holding Main Camera, CM_FreeLook, CM_LockOn, and CM_TargetGroup. Toggled off in non-combat UI scenes.")]
+    [Tooltip("Child container holding Main Camera, CM_FreeLook, CM_LockOn, and CM_Execution. Toggled off in non-combat UI scenes.")]
     [SerializeField] private GameObject rigContent;
 
     [Tooltip("The persistent URP Main Camera with CinemachineBrain and AudioListener.")]
@@ -33,7 +32,7 @@ public class PersistentPlayerCameraRig : MonoBehaviour
     [Tooltip("Optional CinemachineTargetGroup populated by PlayerLockOn during lock-on.")]
     [SerializeField] private CinemachineTargetGroup targetGroup;
 
-    [Tooltip("CinemachineInputAxisController on CM_FreeLook used to apply GameProgressionManager MouseSensitivity.")]
+    [Tooltip("Optional legacy CinemachineInputAxisController on CM_FreeLook (disabled automatically when Unified Look Driver is active).")]
     [SerializeField] private CinemachineInputAxisController inputAxisController;
 
     [Header("2. Scene Lifecycle Settings")]
@@ -42,7 +41,8 @@ public class PersistentPlayerCameraRig : MonoBehaviour
     {
         "MainMenu",
         "The Lobby",
-        "StageMap"
+        "StageMap",
+        "chaBUild"
     };
 
     [Tooltip("Automatically disable any duplicate Camera, AudioListener, or CinemachineCamera found in combat stage scenes.")]
@@ -65,9 +65,25 @@ public class PersistentPlayerCameraRig : MonoBehaviour
     [Tooltip("Vertical offset above CameraTarget when snapping the camera behind a newly spawned player.")]
     [SerializeField] private float initialSnapUpOffset = 1.2f;
 
-    [Header("5. Mouse Sensitivity Sync")]
-    [Tooltip("Automatically scale CinemachineInputAxisController gains using GameProgressionManager.Instance.MouseSensitivity.")]
+    [Header("5. Build-Proof Cross-Input Look Settings (FPS-Independent)")]
+    [Tooltip("Use unified FPS-independent Mouse + Gamepad look driver reading PlayerInputReader (disables legacy package-asset axis controller).")]
+    [SerializeField] private bool useUnifiedInputDriver = true;
+
+    [Tooltip("Automatically scale look sensitivity from GameProgressionManager.")]
     [SerializeField] private bool syncMouseSensitivity = true;
+
+    [Tooltip("Base mouse rotation in degrees per pixel at 1.0x sensitivity (strictly FPS-independent).")]
+    [SerializeField] private float mouseDegreesPerPixel = 0.14f;
+
+    [Tooltip("Base gamepad right-stick horizontal speed in degrees/sec at 1.0x sensitivity.")]
+    [SerializeField] private float gamepadYawDegPerSec = 170f;
+
+    [Tooltip("Base gamepad right-stick vertical speed in degrees/sec at 1.0x sensitivity.")]
+    [SerializeField] private float gamepadPitchDegPerSec = 115f;
+
+    [Tooltip("Response curve exponent for gamepad right stick (>1 gives finer precision near center).")]
+    [Range(1.0f, 2.5f)]
+    [SerializeField] private float gamepadResponseExponent = 1.45f;
 
     [Tooltip("Minimum allowed sensitivity multiplier.")]
     [SerializeField] private float minSensitivityMultiplier = 0.2f;
@@ -76,10 +92,18 @@ public class PersistentPlayerCameraRig : MonoBehaviour
     [SerializeField] private float maxSensitivityMultiplier = 3.0f;
 
     private float[] cachedBaseAxisGains;
+    private bool baseAxisGainsCached;
+    private CinemachineOrbitalFollow cachedOrbitalFollow;
+    private PlayerInputReader boundInputReader;
     private Transform currentPlayerRoot;
     private Transform currentCameraTarget;
     private bool isCombatSceneActive;
     private GameProgressionManager subscribedProgressionManager;
+
+    private float activeMouseSensitivity = 1.0f;
+    private float activeGamepadSensitivity = 1.0f;
+    private bool invertLookY = false;
+    private float nextBindVerifyUnscaledTime = 0f;
 
     public Camera MainCamera => mainCamera;
     public CinemachineCamera FreeLookCamera => freeLookCamera;
@@ -88,15 +112,14 @@ public class PersistentPlayerCameraRig : MonoBehaviour
     public Transform CurrentPlayerRoot => currentPlayerRoot;
     public bool IsCombatSceneActive => isCombatSceneActive;
 
-    /// <summary>
-    /// Fired whenever the camera rig successfully binds to a newly spawned player.
-    /// </summary>
     public event Action<Transform> OnPlayerBound;
 
-    /// <summary>
-    /// Static convenience method for any dynamic character spawner script to immediately bind the persistent camera rig.
-    /// </summary>
-    /// <param name="playerRoot">Root Transform of the newly spawned player.</param>
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+    private static void ResetStatics()
+    {
+        Instance = null;
+    }
+
     public static void BindPlayer(Transform playerRoot)
     {
         if (Instance != null)
@@ -115,7 +138,6 @@ public class PersistentPlayerCameraRig : MonoBehaviour
 
         Instance = this;
 
-        // DontDestroyOnLoad requires a root GameObject
         if (transform.parent != null)
         {
             transform.SetParent(null, false);
@@ -125,6 +147,7 @@ public class PersistentPlayerCameraRig : MonoBehaviour
 
         ResolveInternalReferences();
         CacheBaseAxisGains();
+        ConfigureLookDriverMode();
 
         SceneManager.sceneLoaded += OnSceneLoaded;
         PlayerMovement.OnPlayerSpawned += HandlePlayerSpawned;
@@ -154,6 +177,109 @@ public class PersistentPlayerCameraRig : MonoBehaviour
         Instance = null;
     }
 
+    private void Update()
+    {
+        if (!useUnifiedInputDriver || !isCombatSceneActive) return;
+        if (cachedOrbitalFollow == null || freeLookCamera == null || !freeLookCamera.isActiveAndEnabled) return;
+        if (lockOnCamera != null && lockOnCamera.gameObject.activeInHierarchy) return;
+        if (Time.timeScale <= 0.01f) return;
+        if (!CursorFocusService.IsGameplayInputAllowed || !CursorFocusService.IsApplicationFocused) return;
+
+        PlayerInputReader input = boundInputReader != null ? boundInputReader : PlayerInputReader.ActiveInstance;
+        if (input == null) return;
+
+        float yawDelta = 0f;
+        float pitchDelta = 0f;
+        float ySign = invertLookY ? 1f : -1f;
+
+        // 1. Mouse Delta: strictly pixel-displacement (NEVER multiply by Time.deltaTime -> 100% FPS-independent!)
+        if (Cursor.lockState == CursorLockMode.Locked)
+        {
+            Vector2 mDelta = input.MouseLookDelta;
+            if (mDelta.sqrMagnitude > 0.0001f)
+            {
+                float scale = mouseDegreesPerPixel * activeMouseSensitivity;
+                yawDelta += mDelta.x * scale;
+                pitchDelta += mDelta.y * scale * ySign;
+            }
+        }
+
+        // 2. Gamepad Right Stick: rate-based * Time.deltaTime with smooth precision response curve
+        Vector2 stick = input.GamepadLookStick;
+        if (stick.sqrMagnitude > 0.0001f)
+        {
+            float mag = stick.magnitude;
+            float curvedMag = Mathf.Pow(Mathf.Clamp01(mag), gamepadResponseExponent);
+            Vector2 shaped = (stick / mag) * curvedMag;
+            float dt = Time.deltaTime;
+            yawDelta += shaped.x * gamepadYawDegPerSec * activeGamepadSensitivity * dt;
+            pitchDelta += shaped.y * gamepadPitchDegPerSec * activeGamepadSensitivity * dt * ySign;
+        }
+
+        if (Mathf.Abs(yawDelta) > 0.0001f)
+        {
+            float nextYaw = cachedOrbitalFollow.HorizontalAxis.Value + yawDelta;
+            if (cachedOrbitalFollow.HorizontalAxis.Wrap)
+            {
+                nextYaw = WrapAngle180(nextYaw);
+            }
+            else
+            {
+                nextYaw = Mathf.Clamp(nextYaw, cachedOrbitalFollow.HorizontalAxis.Range.x, cachedOrbitalFollow.HorizontalAxis.Range.y);
+            }
+            cachedOrbitalFollow.HorizontalAxis.Value = nextYaw;
+        }
+
+        if (Mathf.Abs(pitchDelta) > 0.0001f)
+        {
+            float nextPitch = cachedOrbitalFollow.VerticalAxis.Value + pitchDelta;
+            cachedOrbitalFollow.VerticalAxis.Value = Mathf.Clamp(
+                nextPitch,
+                cachedOrbitalFollow.VerticalAxis.Range.x,
+                cachedOrbitalFollow.VerticalAxis.Range.y);
+        }
+    }
+
+    private void LateUpdate()
+    {
+        // Zero-GC self-healing camera bind guard: only runs when Follow / TrackingTarget is missing in a combat scene
+        if (!isCombatSceneActive) return;
+
+        bool needsRebind = currentPlayerRoot == null
+            || currentCameraTarget == null
+            || (freeLookCamera != null && freeLookCamera.Target.TrackingTarget == null)
+            || (lockOnCamera != null && lockOnCamera.Target.TrackingTarget == null && !lockOnCamera.gameObject.activeInHierarchy);
+
+        if (!needsRebind) return;
+        if (Time.unscaledTime < nextBindVerifyUnscaledTime) return;
+        nextBindVerifyUnscaledTime = Time.unscaledTime + 0.15f;
+
+        if (currentPlayerRoot != null)
+        {
+            BindToPlayer(currentPlayerRoot);
+        }
+        else
+        {
+            TryFindAndBindExistingPlayer();
+        }
+    }
+
+    private static float WrapAngle180(float angle)
+    {
+        angle %= 360f;
+        if (angle > 180f) angle -= 360f;
+        else if (angle < -180f) angle += 360f;
+        return angle;
+    }
+
+    private void ConfigureLookDriverMode()
+    {
+        if (inputAxisController != null)
+        {
+            inputAxisController.enabled = !useUnifiedInputDriver;
+        }
+    }
+
     // =========================================================================
     // 1. SCENE LIFECYCLE & DUPLICATE CAMERA PROTECTION
     // =========================================================================
@@ -169,14 +295,20 @@ public class PersistentPlayerCameraRig : MonoBehaviour
     {
         bool isNonCombat = IsNonCombatScene(scene.name);
         isCombatSceneActive = !isNonCombat;
-
-        // Always clear stale references from the previous scene
-        UnbindPlayer();
+        nextBindVerifyUnscaledTime = 0f;
 
         if (isNonCombat)
         {
+            UnbindPlayer();
             SetRigActive(false);
             return;
+        }
+
+        // Preserve player if StagePlayerSpawner.Awake() already spawned & bound it for THIS exact scene before sceneLoaded fired!
+        bool alreadyBoundForThisScene = currentPlayerRoot != null && currentPlayerRoot.gameObject.scene == scene;
+        if (!alreadyBoundForThisScene)
+        {
+            UnbindPlayer();
         }
 
         SetRigActive(true);
@@ -189,8 +321,14 @@ public class PersistentPlayerCameraRig : MonoBehaviour
         SubscribeToProgressionManager();
         SyncSensitivityFromProgression();
 
-        // Fallback bind in case a player was already spawned before sceneLoaded finished
-        TryFindAndBindExistingPlayer();
+        if (alreadyBoundForThisScene)
+        {
+            EnsureBoundToPlayer(currentPlayerRoot);
+        }
+        else
+        {
+            TryFindAndBindExistingPlayer();
+        }
     }
 
     private bool IsNonCombatScene(string sceneName)
@@ -215,50 +353,50 @@ public class PersistentPlayerCameraRig : MonoBehaviour
         {
             rigContent.SetActive(active);
         }
-        else if (mainCamera != null && mainCamera.gameObject != gameObject)
+
+        // Failsafe: ensure main camera & virtual cameras are toggled even if prefab hierarchy wasn't reparented yet
+        if (mainCamera != null && mainCamera.gameObject != gameObject &&
+            (rigContent == null || !mainCamera.transform.IsChildOf(rigContent.transform)))
         {
             mainCamera.gameObject.SetActive(active);
         }
 
-        if (active && lockOnCamera != null)
+        if (freeLookCamera != null && freeLookCamera.gameObject != gameObject &&
+            (rigContent == null || !freeLookCamera.transform.IsChildOf(rigContent.transform)))
+        {
+            freeLookCamera.gameObject.SetActive(active);
+        }
+
+        if (lockOnCamera != null && lockOnCamera.gameObject != gameObject)
         {
             lockOnCamera.gameObject.SetActive(false);
         }
     }
 
-    /// <summary>
-    /// Disables any scene-local Camera, AudioListener, or CinemachineCamera that does not belong to this persistent rig.
-    /// Runs once per combat stage load (never in Update).
-    /// </summary>
     private void DisableDuplicateSceneCameras()
     {
-        Camera[] sceneCameras = FindObjectsByType<Camera>(FindObjectsInactive.Exclude, FindObjectsSortMode.None);
+        Camera[] sceneCameras = FindObjectsByType<Camera>(FindObjectsInactive.Exclude);
         for (int i = 0; i < sceneCameras.Length; i++)
         {
             Camera cam = sceneCameras[i];
             if (cam == null || cam.transform.IsChildOf(transform)) continue;
-
-            // Leave non-main render-texture utility cameras (e.g., minimap/portrait cams) untouched
             if (cam.targetTexture != null) continue;
-
             cam.gameObject.SetActive(false);
         }
 
-        AudioListener[] listeners = FindObjectsByType<AudioListener>(FindObjectsInactive.Exclude, FindObjectsSortMode.None);
+        AudioListener[] listeners = FindObjectsByType<AudioListener>(FindObjectsInactive.Exclude);
         for (int i = 0; i < listeners.Length; i++)
         {
             AudioListener listener = listeners[i];
             if (listener == null || listener.transform.IsChildOf(transform)) continue;
-
             listener.enabled = false;
         }
 
-        CinemachineCamera[] cmCameras = FindObjectsByType<CinemachineCamera>(FindObjectsInactive.Exclude, FindObjectsSortMode.None);
+        CinemachineCamera[] cmCameras = FindObjectsByType<CinemachineCamera>(FindObjectsInactive.Exclude);
         for (int i = 0; i < cmCameras.Length; i++)
         {
             CinemachineCamera cmCam = cmCameras[i];
             if (cmCam == null || cmCam.transform.IsChildOf(transform)) continue;
-
             cmCam.gameObject.SetActive(false);
         }
     }
@@ -270,13 +408,18 @@ public class PersistentPlayerCameraRig : MonoBehaviour
     private void HandlePlayerSpawned(Transform playerRoot)
     {
         if (!isCombatSceneActive || playerRoot == null) return;
-
         BindToPlayer(playerRoot);
     }
 
     private void TryFindAndBindExistingPlayer()
     {
         if (currentPlayerRoot != null) return;
+
+        if (StagePlayerSpawner.CurrentPlayer != null)
+        {
+            BindToPlayer(StagePlayerSpawner.CurrentPlayer.transform);
+            return;
+        }
 
         PlayerMovement existingMovement = FindAnyObjectByType<PlayerMovement>();
         if (existingMovement != null)
@@ -296,13 +439,41 @@ public class PersistentPlayerCameraRig : MonoBehaviour
     }
 
     /// <summary>
-    /// Binds this persistent camera rig to a newly spawned player character (existing or future)
-    /// and re-links PlayerMovement, PlayerLockOn, and PlayerStateMachine automatically.
+    /// Guarantees CM_FreeLook and CM_LockOn are actively bound to the specified player without unnecessary camera pop.
     /// </summary>
-    /// <param name="playerRoot">Root Transform of the spawned player.</param>
+    public void EnsureBoundToPlayer(Transform playerRoot)
+    {
+        if (playerRoot == null) return;
+
+        bool targetsValid = currentPlayerRoot == playerRoot
+            && currentCameraTarget != null
+            && isCombatSceneActive
+            && (freeLookCamera == null || (freeLookCamera.Target.TrackingTarget != null && freeLookCamera.gameObject.activeInHierarchy))
+            && (lockOnCamera == null || lockOnCamera.Target.TrackingTarget != null || lockOnCamera.gameObject.activeInHierarchy);
+
+        if (targetsValid) return;
+
+        BindToPlayer(playerRoot);
+    }
+
     public void BindToPlayer(Transform playerRoot)
     {
         if (playerRoot == null) return;
+
+        if (freeLookCamera == null || mainCamera == null)
+        {
+            ResolveInternalReferences();
+        }
+
+        bool targetsIntact = currentCameraTarget != null
+            && (freeLookCamera == null || freeLookCamera.Target.TrackingTarget != null)
+            && (lockOnCamera == null || lockOnCamera.Target.TrackingTarget != null);
+
+        // Prevent redundant double-bind (sceneLoaded + PlayerMovement.Start) from re-snapping the camera while targets are already valid!
+        if (currentPlayerRoot == playerRoot && isCombatSceneActive && targetsIntact)
+        {
+            return;
+        }
 
         if (!isCombatSceneActive)
         {
@@ -318,8 +489,8 @@ public class PersistentPlayerCameraRig : MonoBehaviour
 
         currentPlayerRoot = playerRoot;
         currentCameraTarget = targetTransform;
+        boundInputReader = playerRoot.GetComponent<PlayerInputReader>();
 
-        // 1. Bind FreeLook CinemachineCamera and snap behind the player to avoid cross-map fly-in
         if (freeLookCamera != null)
         {
             freeLookCamera.Target.TrackingTarget = targetTransform;
@@ -335,9 +506,15 @@ public class PersistentPlayerCameraRig : MonoBehaviour
                 : playerRoot.rotation;
 
             freeLookCamera.ForceCameraPosition(snapPos, snapRot);
+
+            if (cachedOrbitalFollow != null)
+            {
+                float initialYaw = Mathf.Atan2(backDir.x, backDir.z) * Mathf.Rad2Deg;
+                cachedOrbitalFollow.HorizontalAxis.Value = WrapAngle180(initialYaw);
+                cachedOrbitalFollow.VerticalAxis.Value = Mathf.Clamp(17.5f, cachedOrbitalFollow.VerticalAxis.Range.x, cachedOrbitalFollow.VerticalAxis.Range.y);
+            }
         }
 
-        // 2. Reset TargetGroup and prepare LockOn CinemachineCamera (inactive until player presses Lock-On)
         if (targetGroup != null)
         {
             targetGroup.Targets.Clear();
@@ -346,21 +523,11 @@ public class PersistentPlayerCameraRig : MonoBehaviour
         if (lockOnCamera != null)
         {
             lockOnCamera.Target.TrackingTarget = targetTransform;
-            if (targetGroup != null)
-            {
-                lockOnCamera.Target.CustomLookAtTarget = true;
-                lockOnCamera.Target.LookAtTarget = targetGroup.transform;
-            }
-            else
-            {
-                lockOnCamera.Target.CustomLookAtTarget = false;
-                lockOnCamera.Target.LookAtTarget = null;
-            }
-
+            lockOnCamera.Target.CustomLookAtTarget = false;
+            lockOnCamera.Target.LookAtTarget = null;
             lockOnCamera.gameObject.SetActive(false);
         }
 
-        // 3. Re-link player combat/movement scripts with zero Reflection
         if (playerRoot.TryGetComponent<PlayerMovement>(out var movement) && mainCamera != null)
         {
             movement.SetCameraTransform(mainCamera.transform);
@@ -376,17 +543,16 @@ public class PersistentPlayerCameraRig : MonoBehaviour
             stateMachine.SetMainCamera(mainCamera);
         }
 
+        ConfigureLookDriverMode();
         SyncSensitivityFromProgression();
         OnPlayerBound?.Invoke(playerRoot);
     }
 
-    /// <summary>
-    /// Clears active target references cleanly when leaving a stage or despawning the player.
-    /// </summary>
     public void UnbindPlayer()
     {
         currentPlayerRoot = null;
         currentCameraTarget = null;
+        boundInputReader = null;
 
         if (targetGroup != null)
         {
@@ -412,13 +578,9 @@ public class PersistentPlayerCameraRig : MonoBehaviour
         if (!string.IsNullOrEmpty(cameraTargetChildName))
         {
             Transform existingTarget = FindChildRecursive(playerRoot, cameraTargetChildName);
-            if (existingTarget != null)
-            {
-                return existingTarget;
-            }
+            if (existingTarget != null) return existingTarget;
         }
 
-        // Auto-create a clean CameraTarget pivot on future character prefabs that lack one
         GameObject pivotObj = new GameObject(string.IsNullOrEmpty(cameraTargetChildName) ? "CameraTarget" : cameraTargetChildName);
         pivotObj.transform.SetParent(playerRoot, false);
         pivotObj.transform.localPosition = new Vector3(0f, defaultTargetHeightOffset, 0f);
@@ -448,7 +610,7 @@ public class PersistentPlayerCameraRig : MonoBehaviour
     }
 
     // =========================================================================
-    // 3. LIVE MOUSE SENSITIVITY SYNC
+    // 3. LIVE MOUSE & GAMEPAD SENSITIVITY SYNC
     // =========================================================================
 
     private void SubscribeToProgressionManager()
@@ -476,42 +638,55 @@ public class PersistentPlayerCameraRig : MonoBehaviour
     {
         if (!syncMouseSensitivity) return;
 
-        float sensitivity = subscribedProgressionManager != null
+        float mouseSens = subscribedProgressionManager != null
             ? subscribedProgressionManager.MouseSensitivity
             : 1.0f;
+        float padSens = subscribedProgressionManager != null
+            ? subscribedProgressionManager.GamepadSensitivity
+            : mouseSens;
+        invertLookY = subscribedProgressionManager != null && subscribedProgressionManager.InvertLookY;
 
-        ApplyMouseSensitivity(sensitivity);
+        ApplyMouseSensitivity(mouseSens);
+        ApplyGamepadSensitivity(padSens);
     }
 
-    /// <summary>
-    /// Scales every CinemachineInputAxisController axis gain relative to its cached base gain,
-    /// preserving original X/Y direction signs and vertical inversion.
-    /// </summary>
-    /// <param name="sensitivityMultiplier">Sensitivity multiplier (e.g., 0.2x to 3.0x).</param>
     public void ApplyMouseSensitivity(float sensitivityMultiplier)
     {
-        if (inputAxisController == null || inputAxisController.Controllers == null) return;
+        float clamped = Mathf.Clamp(sensitivityMultiplier, minSensitivityMultiplier, maxSensitivityMultiplier);
+        activeMouseSensitivity = clamped;
 
-        var controllers = inputAxisController.Controllers;
-        if (cachedBaseAxisGains == null || cachedBaseAxisGains.Length != controllers.Count)
+        if (useUnifiedInputDriver || inputAxisController == null || inputAxisController.Controllers == null) return;
+
+        if (!baseAxisGainsCached)
         {
             CacheBaseAxisGains();
         }
 
-        float clamped = Mathf.Clamp(sensitivityMultiplier, minSensitivityMultiplier, maxSensitivityMultiplier);
+        var controllers = inputAxisController.Controllers;
         int count = Mathf.Min(controllers.Count, cachedBaseAxisGains != null ? cachedBaseAxisGains.Length : 0);
 
         for (int i = 0; i < count; i++)
         {
-            if (controllers[i] != null && controllers[i].Input != null)
+            if (controllers[i] == null || controllers[i].Input == null) continue;
+            // Never scale Orbit Scale / Zoom with Look sensitivity
+            if (!string.IsNullOrEmpty(controllers[i].Name) &&
+                controllers[i].Name.IndexOf("Scale", StringComparison.OrdinalIgnoreCase) >= 0)
             {
-                controllers[i].Input.Gain = cachedBaseAxisGains[i] * clamped;
+                continue;
             }
+            controllers[i].Input.Gain = cachedBaseAxisGains[i] * clamped;
         }
+    }
+
+    public void ApplyGamepadSensitivity(float sensitivityMultiplier)
+    {
+        activeGamepadSensitivity = Mathf.Clamp(sensitivityMultiplier, minSensitivityMultiplier, maxSensitivityMultiplier);
     }
 
     private void CacheBaseAxisGains()
     {
+        if (baseAxisGainsCached) return;
+
         if (inputAxisController == null || inputAxisController.Controllers == null)
         {
             cachedBaseAxisGains = Array.Empty<float>();
@@ -528,17 +703,19 @@ public class PersistentPlayerCameraRig : MonoBehaviour
                 ? controllers[i].Input.Gain
                 : 1.0f;
         }
+        baseAxisGainsCached = true;
     }
 
     // =========================================================================
-    // 4. INTERNAL REFERENCE AUTO-RESOLUTION (INSPECTOR SAFETY NET)
+    // 4. INTERNAL REFERENCE AUTO-RESOLUTION
     // =========================================================================
 
     private void ResolveInternalReferences()
     {
         if ((rigContent == null || rigContent == gameObject) && transform.childCount > 0)
         {
-            Transform foundRig = transform.Find("RigContent") ?? transform.Find("Rig Content");
+            Transform foundRig = transform.Find("RigContent");
+            if (foundRig == null) foundRig = transform.Find("Rig Content");
             rigContent = foundRig != null ? foundRig.gameObject : transform.GetChild(0).gameObject;
         }
 
@@ -565,11 +742,15 @@ public class PersistentPlayerCameraRig : MonoBehaviour
                 }
             }
 
-            // Fallback: if naming differs, assign the first CinemachineCamera as FreeLook
             if (freeLookCamera == null && childCams.Length > 0)
             {
                 freeLookCamera = childCams[0];
             }
+        }
+
+        if (freeLookCamera != null)
+        {
+            cachedOrbitalFollow = freeLookCamera.GetComponent<CinemachineOrbitalFollow>();
         }
 
         if (targetGroup == null)

@@ -42,48 +42,30 @@ public class PlayerAnimationEvents : MonoBehaviour
     private void FindCombatComponents()
     {
         if (playerCombat == null)
-            playerCombat = GetComponentInParent<PlayerCombat>() ?? GetComponent<PlayerCombat>() ?? GetComponentInChildren<PlayerCombat>();
+        {
+            playerCombat = GetComponentInParent<PlayerCombat>();
+            if (playerCombat == null) playerCombat = GetComponent<PlayerCombat>();
+            if (playerCombat == null) playerCombat = GetComponentInChildren<PlayerCombat>();
+        }
 
         if (animVfxController == null)
-            animVfxController = GetComponentInParent<AnimVFXController>() ?? GetComponent<AnimVFXController>() ?? GetComponentInChildren<AnimVFXController>();
+        {
+            animVfxController = GetComponentInParent<AnimVFXController>();
+            if (animVfxController == null) animVfxController = GetComponent<AnimVFXController>();
+            if (animVfxController == null) animVfxController = GetComponentInChildren<AnimVFXController>();
+        }
 
         if (animator == null)
-            animator = GetComponent<Animator>() ?? GetComponentInChildren<Animator>();
+        {
+            animator = GetComponent<Animator>();
+            if (animator == null) animator = GetComponentInChildren<Animator>();
+        }
     }
 
     private void BindCustomAnimationClipEvents()
     {
-        if (animator == null || animator.runtimeAnimatorController == null) return;
-
-        AnimationClip[] clips = animator.runtimeAnimatorController.animationClips;
-        if (clips == null) return;
-
-        foreach (var clip in clips)
-        {
-            if (clip == null) continue;
-            AnimationEvent[] events = clip.events;
-            if (events == null || events.Length == 0) continue;
-
-            bool modified = false;
-            for (int i = 0; i < events.Length; i++)
-            {
-                string fn = events[i].functionName;
-                if (string.IsNullOrEmpty(fn)) continue;
-
-                if (fn != "hit" && fn != "end" && fn != "shoot" && fn != "skill" && fn != "OnSkillImpact" &&
-                    (IsOpenEventName(fn) || IsCloseEventName(fn)))
-                {
-                    events[i].stringParameter = fn;
-                    events[i].functionName = nameof(OnCustomPlayerAnimEvent);
-                    modified = true;
-                }
-            }
-
-            if (modified)
-            {
-                clip.events = events;
-            }
-        }
+        // Intentionally no-op: mutating shared AnimationClip.events at runtime corrupts assets in Editor.
+        // All standard events ("hit", "end", "shoot", "skill", "OnSkillImpact", "PlayVFX", "PlaySFX") route directly.
     }
 
     public bool IsOpenEventName(string eventName)

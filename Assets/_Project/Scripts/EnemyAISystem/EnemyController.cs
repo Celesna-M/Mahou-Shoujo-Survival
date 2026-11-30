@@ -22,7 +22,7 @@ public enum RewardDropType
 ///   You can freely add or remove event names in the Inspector List!
 /// </summary>
 [RequireComponent(typeof(NavMeshAgent))]
-public class EnemyController : MonoBehaviour, IDamageable
+public class EnemyController : MonoBehaviour, IDamageable, IParryableAttacker, IShockwavePushable
 {
     [Header("Base Stats")]
     [SerializeField] private float maxHealth = 100f;
@@ -179,10 +179,13 @@ public class EnemyController : MonoBehaviour, IDamageable
     private static readonly int ColorPropId = Shader.PropertyToID("_Color");
     private static readonly WaitForSeconds HurtFlashWait = new WaitForSeconds(0.18f);
     private static readonly Color StunTintColor = new Color(1f, 0.85f, 0.2f, 1f);
+    private static readonly RaycastHit[] GroundSnapHits = new RaycastHit[8];
+    private static int cachedGroundLayerMask;
 
     // Pre-allocated FSM States (Zero-GC State Transitions)
     public IdleState IdleStateInstance { get; private set; }
     public ChaseState ChaseStateInstance { get; private set; }
+    public OrbitWaitState OrbitWaitStateInstance { get; private set; }
     public AttackState AttackStateInstance { get; private set; }
     public ReturnState ReturnStateInstance { get; private set; }
     public PatrolState PatrolStateInstance { get; private set; }
@@ -209,11 +212,37 @@ public class EnemyController : MonoBehaviour, IDamageable
     private bool isHurt = false;
     private bool isStunned = false;
     private float stunTimer = 0f;
+    private float parryInterruptTimer = 0f;
+    private float nextPlayerSearchTime = 0f;
     private float nextTauntCheckTime = 0f;
+    private float smoothedAnimSpeed = 0f;
+    private float nextGroundCheckTime = 0f;
+    private float activeSlowTimer = 0f;
+    private float activeSlowMultiplier = 1f;
+    private float activeBurnTimer = 0f;
+    private float activeBurnDps = 0f;
+    private float burnTickAccumulator = 0f;
+    private bool isForcedShowcaseAttackActive = false;
+    private Coroutine forcedShowcaseAttackCoroutine;
     private Color defaultColor = Color.white;
+    private DefenseFlags activeSwingDefenseFlags = DefenseFlags.StandardMelee;
+    private AttackKind activeSwingAttackKind = AttackKind.EnemyMelee;
+    private int playerLayerMask = -1;
 
     public static bool GlobalFreezeAI { get; set; } = false;
     public static float NextAttackStaggerBonusMultiplier { get; set; } = 1.0f;
+
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+    private static void ResetStatics()
+    {
+        GlobalFreezeAI = false;
+        NextAttackStaggerBonusMultiplier = 1.0f;
+        sharedAimLineMat = null;
+        sharedBossWarningRingMat = null;
+        cachedGroundLayerMask = 0;
+    }
+
+    public bool IsParryInterrupted => parryInterruptTimer > 0f;
 
     public NavMeshAgent Agent => agent;
     public Animator Animator => animator;
@@ -234,6 +263,7 @@ public class EnemyController : MonoBehaviour, IDamageable
     public bool IsAttacking => isAttacking;
     public bool IsTaunting => isTaunting;
     public bool IsEliteOrBoss => isEliteOrBoss;
+    public string EnemyDisplayName => enemyDisplayName;
     public float CurrentStagger => currentStagger;
     public float MaxStagger => maxStagger;
     public bool IsStunned => isStunned;
@@ -254,6 +284,7 @@ public class EnemyController : MonoBehaviour, IDamageable
 
         IdleStateInstance = new IdleState(this);
         ChaseStateInstance = new ChaseState(this);
+        OrbitWaitStateInstance = new OrbitWaitState(this);
         AttackStateInstance = new AttackState(this);
         ReturnStateInstance = new ReturnState(this);
         PatrolStateInstance = new PatrolState(this);
@@ -263,11 +294,24 @@ public class EnemyController : MonoBehaviour, IDamageable
         if (audioSource == null) audioSource = GetComponent<AudioSource>();
         bodyColliders = GetComponentsInChildren<Collider>(true);
 
+        // Disable redundant CharacterController on NavMeshAgent-driven enemies so physics never fights NavMesh grounding
+        if (TryGetComponent<CharacterController>(out var redundantController))
+        {
+            redundantController.enabled = false;
+        }
+
         if (animator == null)
             animator = GetComponentInChildren<Animator>(true);
 
-        if (animator != null)
-            animator.applyRootMotion = false;
+        // Guarantee NO Animator in this hierarchy applies Root Motion while NavMeshAgent drives movement
+        Animator[] hierarchyAnimators = GetComponentsInChildren<Animator>(true);
+        for (int i = 0; i < hierarchyAnimators.Length; i++)
+        {
+            if (hierarchyAnimators[i] != null)
+            {
+                hierarchyAnimators[i].applyRootMotion = false;
+            }
+        }
 
         if (enemyRenderer == null)
             enemyRenderer = GetComponentInChildren<Renderer>();
@@ -275,7 +319,7 @@ public class EnemyController : MonoBehaviour, IDamageable
         CacheRendererColorProperties();
 
         string lowerName = gameObject.name.ToLower();
-        if (!isEliteOrBoss && (lowerName.Contains("elite") || lowerName.Contains("boss") || maxHealth >= 200f))
+        if (!isEliteOrBoss && (lowerName.Contains("elite") || lowerName.Contains("boss")))
         {
             isEliteOrBoss = true;
         }
@@ -284,14 +328,40 @@ public class EnemyController : MonoBehaviour, IDamageable
         currentStagger = isEliteOrBoss ? maxStagger : 0f;
         spawnPosition = transform.position;
 
-        VFXAnchorRig vfxRig = GetComponent<VFXAnchorRig>() ?? gameObject.AddComponent<VFXAnchorRig>();
+        int playerLayer = LayerMask.NameToLayer("Player");
+        playerLayerMask = (playerLayer != -1) ? (1 << playerLayer) : ~LayerMask.GetMask("Enemy", "Ignore Raycast", "UI");
+
+        VFXAnchorRig vfxRig = GetComponent<VFXAnchorRig>();
+        if (vfxRig == null) vfxRig = gameObject.AddComponent<VFXAnchorRig>();
         vfxRig.RefreshBoneAnchors(animator);
-        animVfxController = GetComponent<AnimVFXController>() ?? gameObject.AddComponent<AnimVFXController>();
+        animVfxController = GetComponent<AnimVFXController>();
+        if (animVfxController == null) animVfxController = gameObject.AddComponent<AnimVFXController>();
         animVfxController.RefreshAnchorRig(vfxRig);
 
         SetupAnimationEventForwarder();
         SetupWeaponHitboxAndPreventSolidBonePush();
-        BindCustomAnimationClipEvents();
+        // Removed runtime AnimationClip.events asset mutation (preventing shared clip corruption in Editor)
+    }
+
+    private void OnEnable()
+    {
+        if (!isDead)
+        {
+            EnemyAttackDirector.EnsureInstance()?.RegisterEnemy(this);
+            if (isEliteOrBoss && BattleHUD.Instance != null)
+            {
+                BattleHUD.Instance.RegisterActiveBoss(this);
+            }
+        }
+    }
+
+    private void OnDisable()
+    {
+        EnemyAttackDirector.Instance?.UnregisterEnemy(this);
+        if (isEliteOrBoss && BattleHUD.Instance != null)
+        {
+            BattleHUD.Instance.UnregisterActiveBoss(this);
+        }
     }
 
     private void CacheRendererColorProperties()
@@ -411,6 +481,7 @@ public class EnemyController : MonoBehaviour, IDamageable
 
         if (isEliteOrBoss && BattleHUD.Instance != null)
         {
+            BattleHUD.Instance.RegisterActiveBoss(this);
             BattleHUD.Instance.ShowBossBar(enemyDisplayName, currentHealth, maxHealth, currentStagger, maxStagger);
         }
 
@@ -503,6 +574,140 @@ public class EnemyController : MonoBehaviour, IDamageable
         ApplyTintColor(active ? attackTelegraphColor : defaultColor);
     }
 
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+    /// <summary>
+    /// ShowcaseSandbox clip-director hook: forces an immediate Gold Parryable or Crimson Unblockable swing
+    /// on demand (even while GlobalFreezeAI Training Dummy mode is active) for Parry / Dodge / Shockwave capture.
+    /// </summary>
+    public void TriggerForcedShowcaseAttack(bool unblockableCrimson)
+    {
+        if (isDead || !ShowcaseSandboxController.IsSandboxModeActive) return;
+
+        if (forcedShowcaseAttackCoroutine != null)
+        {
+            StopCoroutine(forcedShowcaseAttackCoroutine);
+            forcedShowcaseAttackCoroutine = null;
+        }
+
+        // Recover cleanly from stun/parry lock so the next clip cue fires reliably
+        isStunned = false;
+        stunTimer = 0f;
+        parryInterruptTimer = 0f;
+        isHurt = false;
+        isTaunting = false;
+
+        forcedShowcaseAttackCoroutine = StartCoroutine(ForcedShowcaseAttackRoutine(unblockableCrimson));
+    }
+
+    private System.Collections.IEnumerator ForcedShowcaseAttackRoutine(bool unblockableCrimson)
+    {
+        isForcedShowcaseAttackActive = true;
+        isAttacking = true;
+        StopMovement();
+
+        if (playerTransform == null) FindPlayerTarget();
+
+        // Position within clean melee reach in front of player if currently too far away
+        if (playerTransform != null)
+        {
+            float dist = GetHorizontalDistanceToPlayer();
+            if (dist > attackRange + 0.35f)
+            {
+                Vector3 fwd = playerTransform.forward;
+                fwd.y = 0f;
+                if (fwd.sqrMagnitude < 0.001f) fwd = Vector3.forward;
+                fwd.Normalize();
+                Vector3 desired = playerTransform.position + fwd * Mathf.Clamp(attackRange * 0.92f, 1.45f, 2.15f);
+                if (agent != null && agent.isActiveAndEnabled && agent.isOnNavMesh &&
+                    NavMesh.SamplePosition(desired, out NavMeshHit hit, 3.0f, NavMesh.AllAreas))
+                {
+                    agent.Warp(hit.position);
+                }
+                else
+                {
+                    transform.position = new Vector3(desired.x, transform.position.y, desired.z);
+                }
+            }
+
+            Vector3 look = playerTransform.position - transform.position;
+            look.y = 0f;
+            if (look.sqrMagnitude > 0.001f)
+            {
+                transform.rotation = Quaternion.LookRotation(look.normalized, Vector3.up);
+            }
+        }
+
+        activeSwingDefenseFlags = unblockableCrimson ? DefenseFlags.Unblockable : DefenseFlags.StandardMelee;
+        activeSwingAttackKind = unblockableCrimson ? AttackKind.EnemyAoE : AttackKind.EnemyMelee;
+
+        Color telegraphTint = unblockableCrimson
+            ? new Color(1.0f, 0.08f, 0.16f, 1.0f)
+            : new Color(1.0f, 0.85f, 0.14f, 1.0f);
+
+        ApplyTintColor(telegraphTint);
+
+        if (BattleHUD.Instance != null)
+        {
+            BattleHUD.Instance.SpawnFloatingFeedback(
+                unblockableCrimson ? "!!" : "*",
+                unblockableCrimson ? "CRIMSON UNBLOCKABLE!" : "GOLD PARRYABLE!",
+                0,
+                telegraphTint,
+                transform.position + Vector3.up * 2.1f);
+        }
+
+        float telegraphDuration = unblockableCrimson ? 0.65f : 0.55f;
+        float t = 0f;
+        while (t < telegraphDuration && !isDead && !isStunned && !IsParryInterrupted)
+        {
+            t += Time.deltaTime;
+            if (playerTransform != null) RotateTowards(playerTransform.position);
+            yield return null;
+        }
+
+        ApplyTintColor(defaultColor);
+
+        if (!isDead && !isStunned && !IsParryInterrupted)
+        {
+            if (animator != null)
+            {
+                animator.ResetTrigger(AnimHurtHash);
+                animator.SetTrigger(AnimAttackHash);
+            }
+
+            // Deterministic hit-window backup so clips work reliably even if clip timing varies
+            float swingLead = 0.14f;
+            float s = 0f;
+            while (s < swingLead && !isDead && !isStunned && !IsParryInterrupted && !isHitboxActive)
+            {
+                s += Time.deltaTime;
+                yield return null;
+            }
+
+            if (!isDead && !isStunned && !IsParryInterrupted && !isHitboxActive && !hasDealtDamageThisSwing)
+            {
+                ExecuteOpenHitbox(0);
+            }
+
+            float windowWait = 0.35f;
+            float w = 0f;
+            while (w < windowWait && !isDead && !isStunned && !IsParryInterrupted)
+            {
+                w += Time.deltaTime;
+                yield return null;
+            }
+        }
+
+        ExecuteCloseHitbox();
+        ApplyTintColor(defaultColor);
+        activeSwingDefenseFlags = DefenseFlags.StandardMelee;
+        activeSwingAttackKind = AttackKind.EnemyMelee;
+        isAttacking = false;
+        isForcedShowcaseAttackActive = false;
+        forcedShowcaseAttackCoroutine = null;
+    }
+#endif
+
 
     public bool IsRangedEnemy => isRangedEnemy;
     public float RangedAimTelegraphDuration => rangedAimTelegraphDuration;
@@ -559,10 +764,18 @@ public class EnemyController : MonoBehaviour, IDamageable
 
         if (pattern == 1)
         {
-            // Pattern 2: Long-Range Dash Slam (พุ่งกระแทกเข้าหาผู้เล่น)
+            // Pattern 2: Long-Range Dash Slam (Gold Telegraph -> Parryable & Blockable!)
+            activeSwingDefenseFlags = DefenseFlags.StandardMelee;
+            activeSwingAttackKind = AttackKind.EnemyDash;
             FlashTelegraphColor(true);
-            yield return new WaitForSeconds(0.45f);
+            float tWarn = 0f;
+            while (tWarn < 0.45f && !isDead && !isStunned && !IsParryInterrupted)
+            {
+                tWarn += Time.deltaTime;
+                yield return null;
+            }
             FlashTelegraphColor(false);
+            if (isDead || isStunned || IsParryInterrupted) yield break;
 
             float dashTime = 0.42f;
             float elapsed = 0f;
@@ -572,7 +785,9 @@ public class EnemyController : MonoBehaviour, IDamageable
             transform.rotation = Quaternion.LookRotation(dashDir);
 
             ExecuteOpenHitbox(0);
-            while (elapsed < dashTime && !isDead && !isStunned)
+            // Keep hitbox alive for the full dash duration instead of expiring early at 0.25s
+            hitWindowTimer = Mathf.Max(hitWindowTimer, dashTime);
+            while (elapsed < dashTime && !isDead && !isStunned && !IsParryInterrupted)
             {
                 elapsed += Time.deltaTime;
                 Vector3 step = dashDir * (bossDashSpeed * Time.deltaTime);
@@ -587,17 +802,24 @@ public class EnemyController : MonoBehaviour, IDamageable
         }
         else if (pattern == 2)
         {
-            // Pattern 3: Ground Red Ring Warning + Radial AoE Explosion (reusable tracked ring, auto-cleaned on stun/death)
+            // Pattern 3: Ground Red Ring Warning + Radial AoE Explosion (CRIMSON UNBLOCKABLE -> Dodge Only!)
+            activeSwingDefenseFlags = DefenseFlags.Unblockable;
+            activeSwingAttackKind = AttackKind.EnemyAoE;
             Vector3 ringPos = VFXAnchorRig.ResolvePosition(transform, VFXSpawnAnchor.GroundFeet);
             ShowBossAoEWarningRing(ringPos, bossAoERadius);
 
-            FlashTelegraphColor(true);
+            ApplyTintColor(new Color(1.0f, 0.12f, 0.18f, 1.0f));
             float warnTime = Mathf.Max(0.5f, bossAoEWarningDuration / (hasEnteredBossPhase2 ? bossPhase2SpeedMultiplier : 1f));
-            yield return new WaitForSeconds(warnTime);
+            float tWarn = 0f;
+            while (tWarn < warnTime && !isDead && !isStunned && !IsParryInterrupted)
+            {
+                tWarn += Time.deltaTime;
+                yield return null;
+            }
             FlashTelegraphColor(false);
             HideBossAoEWarningRing();
 
-            if (!isDead && !isStunned)
+            if (!isDead && !isStunned && !IsParryInterrupted)
             {
                 UniversalVFXManager.SpawnOnOwner(VFXEventType.GroundShockwave, transform, VFXSpawnAnchor.GroundFeet, null, new Color(1f, 0.15f, 0.25f, 1f), 1.6f);
                 if (playerTransform != null && playerHealth != null && !playerHealth.IsDead && GetHorizontalDistanceToPlayer() <= bossAoERadius)
@@ -606,22 +828,37 @@ public class EnemyController : MonoBehaviour, IDamageable
                     DealDamageToPlayerOnce(playerHealth, playerTransform.position + Vector3.up * 1.0f);
                 }
             }
+            activeSwingDefenseFlags = DefenseFlags.StandardMelee;
+            activeSwingAttackKind = AttackKind.EnemyMelee;
         }
         else
         {
-            // Pattern 1: Standard 3-Hit Combo Telegraph + Attack Animation
+            // Pattern 1: Standard Combo Telegraph (Gold -> Parryable & Blockable)
+            activeSwingDefenseFlags = DefenseFlags.StandardMelee;
+            activeSwingAttackKind = AttackKind.EnemyMelee;
             if (enableAttackTelegraph && attackTelegraphDuration > 0.02f)
             {
                 FlashTelegraphColor(true);
-                yield return new WaitForSeconds(attackTelegraphDuration);
+                float tWarn = 0f;
+                while (tWarn < attackTelegraphDuration && !isDead && !isStunned && !IsParryInterrupted)
+                {
+                    tWarn += Time.deltaTime;
+                    yield return null;
+                }
                 FlashTelegraphColor(false);
             }
-            if (!isDead && !isStunned && animator != null)
+            if (!isDead && !isStunned && !IsParryInterrupted && animator != null)
             {
                 animator.ResetTrigger(AnimHurtHash);
                 animator.SetTrigger(AnimAttackHash);
             }
-            yield return new WaitForSeconds(Mathf.Max(0.75f, attackCooldown * 0.80f));
+            float postDur = Mathf.Max(0.75f, attackCooldown * 0.80f);
+            float tPost = 0f;
+            while (tPost < postDur && !isDead && !isStunned && !IsParryInterrupted)
+            {
+                tPost += Time.deltaTime;
+                yield return null;
+            }
         }
     }
 
@@ -639,6 +876,7 @@ public class EnemyController : MonoBehaviour, IDamageable
 
             if (BattleHUD.Instance != null)
             {
+                BattleHUD.Instance.RegisterActiveBoss(this);
                 BattleHUD.Instance.ShowBossBar(enemyDisplayName, currentHealth, maxHealth, currentStagger, maxStagger);
             }
 
@@ -646,15 +884,118 @@ public class EnemyController : MonoBehaviour, IDamageable
         }
     }
 
-    private void EnsureAgentOnNavMesh()
+    private static int GetGroundLayerMask()
     {
-        if (agent == null) return;
+        if (cachedGroundLayerMask != 0) return cachedGroundLayerMask;
+        int excluded = LayerMask.GetMask("Player", "Enemy", "Ignore Raycast", "UI");
+        cachedGroundLayerMask = ~excluded;
+        return cachedGroundLayerMask;
+    }
 
-        if (!agent.isOnNavMesh)
+    private bool TrySampleFloorColliderY(Vector3 worldPos, out float groundY)
+    {
+        groundY = worldPos.y;
+        Vector3 rayOrigin = new Vector3(worldPos.x, worldPos.y + 3.0f, worldPos.z);
+        int hits = Physics.RaycastNonAlloc(rayOrigin, Vector3.down, GroundSnapHits, 14.0f, GetGroundLayerMask(), QueryTriggerInteraction.Ignore);
+
+        float closestDist = float.MaxValue;
+        bool found = false;
+        for (int i = 0; i < hits; i++)
         {
-            if (NavMesh.SamplePosition(transform.position, out NavMeshHit hit, 8.0f, NavMesh.AllAreas))
+            RaycastHit h = GroundSnapHits[i];
+            if (h.collider == null) continue;
+            if (h.collider.transform.IsChildOf(transform)) continue;
+            if (h.collider.CompareTag("Player") || h.collider.CompareTag("Enemy")) continue;
+
+            if (h.distance < closestDist)
+            {
+                closestDist = h.distance;
+                groundY = h.point.y;
+                found = true;
+            }
+        }
+        return found;
+    }
+
+    /// <summary>
+    /// Snaps this enemy cleanly onto the nearest NavMesh position via NavMesh.SamplePosition + agent.Warp
+    /// and aligns NavMeshAgent.baseOffset to the actual floor collider height so enemies never float or spawn off-mesh.
+    /// </summary>
+    public bool SnapToNavMeshImmediate(float sampleRadius = 12.0f)
+    {
+        if (agent == null) agent = GetComponent<NavMeshAgent>();
+        if (agent == null) return false;
+
+        bool hasFloorHit = TrySampleFloorColliderY(transform.position, out float floorY);
+        Vector3 queryPos = hasFloorHit
+            ? new Vector3(transform.position.x, floorY, transform.position.z)
+            : transform.position;
+
+        if (NavMesh.SamplePosition(queryPos, out NavMeshHit hit, Mathf.Max(2.0f, sampleRadius), NavMesh.AllAreas))
+        {
+            // Align NavMeshAgent.baseOffset to the actual floor collider height so enemies never float above Shibuya roads
+            if (hasFloorHit)
+            {
+                float heightDelta = floorY - hit.position.y;
+                agent.baseOffset = Mathf.Clamp(heightDelta, -1.5f, 1.5f);
+            }
+            else
+            {
+                agent.baseOffset = 0f;
+            }
+
+            if (!agent.isOnNavMesh || (transform.position - hit.position).sqrMagnitude > 0.01f)
             {
                 agent.Warp(hit.position);
+            }
+
+            spawnPosition = transform.position;
+            return agent.isOnNavMesh;
+        }
+
+        if (hasFloorHit)
+        {
+            // Fallback when a stage has no baked NavMesh yet: seat feet cleanly onto floor collider
+            transform.position = new Vector3(transform.position.x, floorY, transform.position.z);
+        }
+
+        spawnPosition = transform.position;
+        return false;
+    }
+
+    private void EnsureAgentOnNavMesh()
+    {
+        SnapToNavMeshImmediate(12.0f);
+    }
+
+    private void RefreshGroundBaseOffsetIfNeeded()
+    {
+        if (Time.time < nextGroundCheckTime) return;
+        nextGroundCheckTime = Time.time + 0.35f;
+
+        if (agent != null && agent.isActiveAndEnabled && !agent.isOnNavMesh)
+        {
+            SnapToNavMeshImmediate(12.0f);
+        }
+
+        if (!TrySampleFloorColliderY(transform.position, out float floorY)) return;
+
+        if (agent != null && agent.isActiveAndEnabled && agent.isOnNavMesh)
+        {
+            float navY = agent.nextPosition.y - agent.baseOffset;
+            float desiredOffset = Mathf.Clamp(floorY - navY, -1.5f, 1.5f);
+            if (Mathf.Abs(agent.baseOffset - desiredOffset) > 0.03f)
+            {
+                agent.baseOffset = Mathf.Lerp(agent.baseOffset, desiredOffset, 0.5f);
+            }
+        }
+        else
+        {
+            Vector3 pos = transform.position;
+            if (Mathf.Abs(pos.y - floorY) > 0.03f)
+            {
+                pos.y = floorY;
+                transform.position = pos;
             }
         }
     }
@@ -667,7 +1008,7 @@ public class EnemyController : MonoBehaviour, IDamageable
         if (animator != null && animator.applyRootMotion)
             animator.applyRootMotion = false;
 
-        if (GlobalFreezeAI || (VNManager.Instance != null && VNManager.Instance.IsPlayingVN))
+        if ((GlobalFreezeAI && !isForcedShowcaseAttackActive) || !CursorFocusService.IsGameplayInputAllowed || (VNManager.Instance != null && VNManager.Instance.IsPlayingVN))
         {
             StopMovement();
             if (animator != null) animator.SetFloat(AnimSpeedHash, 0f);
@@ -687,10 +1028,27 @@ public class EnemyController : MonoBehaviour, IDamageable
             return;
         }
 
+        if (parryInterruptTimer > 0f)
+        {
+            StopMovement();
+            if (animator != null) animator.SetFloat(AnimSpeedHash, 0f);
+            parryInterruptTimer -= Time.deltaTime;
+            if (parryInterruptTimer <= 0f)
+            {
+                ApplyTintColor(defaultColor);
+                TransitionTo(ChaseStateInstance);
+            }
+            return;
+        }
+
         if (playerTransform == null)
         {
-            FindPlayerTarget();
-            IgnorePhysicalPushAgainstPlayer();
+            if (Time.time >= nextPlayerSearchTime)
+            {
+                nextPlayerSearchTime = Time.time + 0.5f;
+                FindPlayerTarget();
+                IgnorePhysicalPushAgainstPlayer();
+            }
             if (playerTransform == null)
             {
                 if (animator != null) animator.SetFloat(AnimSpeedHash, 0f);
@@ -719,6 +1077,8 @@ public class EnemyController : MonoBehaviour, IDamageable
             }
         }
 
+        RefreshGroundBaseOffsetIfNeeded();
+        TickStatusEffects(Time.deltaTime);
         UpdateAnimatorSpeed();
         HandleRandomTaunt();
 
@@ -732,24 +1092,55 @@ public class EnemyController : MonoBehaviour, IDamageable
     {
         if (animator == null) return;
 
-        float currentSpeed = 0f;
+        float targetSpeed = 0f;
 
         if (agent != null && agent.isActiveAndEnabled && agent.isOnNavMesh)
         {
-            currentSpeed = agent.velocity.magnitude;
-
-            if (currentSpeed < 0.1f && !agent.isStopped && agent.hasPath)
+            if (!agent.isStopped)
             {
-                currentSpeed = moveSpeed * 0.5f;
+                Vector3 vel = agent.velocity;
+                vel.y = 0f;
+                float horizSpeed = vel.magnitude;
+
+                // Clean deadzone prevents micro-velocity jitter from flipping Idle <-> Walk every frame
+                if (horizSpeed >= 0.15f)
+                {
+                    targetSpeed = horizSpeed;
+                }
             }
         }
 
-        animator.SetFloat(AnimSpeedHash, currentSpeed);
+        // Smooth exponential damping eliminates walk-animation stuttering across repaths & state changes
+        float dampT = 1f - Mathf.Exp(-10f * Time.deltaTime);
+        smoothedAnimSpeed = Mathf.Lerp(smoothedAnimSpeed, targetSpeed, dampT);
+        if (smoothedAnimSpeed < 0.05f && targetSpeed <= 0.01f)
+        {
+            smoothedAnimSpeed = 0f;
+        }
+
+        animator.SetFloat(AnimSpeedHash, smoothedAnimSpeed);
+    }
+
+    /// <summary>
+    /// Zero-race direct player binding invoked by StagePlayerSpawner on stage entry / retry.
+    /// </summary>
+    public void BindPlayerTarget(GameObject playerObj)
+    {
+        if (playerObj == null) return;
+
+        playerTransform = playerObj.transform;
+        playerCharacterController = playerObj.GetComponent<CharacterController>();
+        playerHealth = playerObj.GetComponent<PlayerHealth>();
+        if (playerHealth == null) playerHealth = playerObj.GetComponentInChildren<PlayerHealth>();
+        if (playerHealth == null) playerHealth = playerObj.GetComponentInParent<PlayerHealth>();
+        IgnorePhysicalPushAgainstPlayer();
     }
 
     private void FindPlayerTarget()
     {
-        GameObject playerObj = GameObject.FindGameObjectWithTag("Player");
+        GameObject playerObj = StagePlayerSpawner.CurrentPlayer != null
+            ? StagePlayerSpawner.CurrentPlayer
+            : GameObject.FindGameObjectWithTag("Player");
 
         if (playerObj == null)
         {
@@ -765,25 +1156,65 @@ public class EnemyController : MonoBehaviour, IDamageable
 
         if (playerObj != null)
         {
-            playerTransform = playerObj.transform;
-            playerCharacterController = playerObj.GetComponent<CharacterController>();
-            playerHealth = playerObj.GetComponent<PlayerHealth>()
-                        ?? playerObj.GetComponentInChildren<PlayerHealth>()
-                        ?? playerObj.GetComponentInParent<PlayerHealth>();
+            BindPlayerTarget(playerObj);
         }
     }
 
     public void TransitionTo(EnemyState nextState)
     {
         if (nextState == null || isDead) return;
+        if (currentState == nextState) return;
 
         currentState?.Exit();
         currentState = nextState;
 
-        bool inCombat = (currentState is ChaseState || currentState is AttackState);
+        bool inCombat = (currentState is ChaseState || currentState is OrbitWaitState || currentState is AttackState);
         SetInCombat(inCombat);
 
         currentState.Enter();
+    }
+
+    public void RestoreCombatStoppingDistance()
+    {
+        if (agent == null || !agent.isActiveAndEnabled) return;
+        agent.stoppingDistance = isRangedEnemy
+            ? rangedPreferredDistance
+            : Mathf.Max(minBodySeparationDistance, attackRange * 0.72f);
+        agent.autoBraking = true;
+        agent.speed = EffectiveMoveSpeed;
+    }
+
+    public void ConfigureOrbitMovementMode(bool orbiting)
+    {
+        if (agent == null || !agent.isActiveAndEnabled) return;
+        if (orbiting)
+        {
+            agent.stoppingDistance = 0.35f;
+            agent.autoBraking = false;
+            agent.speed = EffectiveMoveSpeed * 0.85f;
+        }
+        else
+        {
+            RestoreCombatStoppingDistance();
+        }
+    }
+
+    public void MoveToOrbitPoint(Vector3 destination)
+    {
+        if (isDead || isStunned) return;
+
+        if (agent != null && agent.isActiveAndEnabled && agent.isOnNavMesh)
+        {
+            if (NavMesh.SamplePosition(destination, out NavMeshHit navHit, 2.5f, NavMesh.AllAreas))
+            {
+                agent.isStopped = false;
+                agent.SetDestination(navHit.position);
+            }
+        }
+        else
+        {
+            MoveTo(destination);
+        }
     }
 
     public void SetInCombat(bool inCombat)
@@ -890,6 +1321,13 @@ public class EnemyController : MonoBehaviour, IDamageable
         return GetHorizontalDistanceToPlayer() <= visionRange;
     }
 
+    public bool IsPlayerInVisionWithHysteresis()
+    {
+        if (alwaysChasePlayer) return true;
+        if (playerTransform == null) return false;
+        return GetHorizontalDistanceToPlayer() <= (visionRange * 1.18f);
+    }
+
     public bool IsPlayerInAttackRange()
     {
         if (playerTransform == null) return false;
@@ -906,7 +1344,8 @@ public class EnemyController : MonoBehaviour, IDamageable
         if (direction.sqrMagnitude > 0.001f)
         {
             Quaternion targetRotation = Quaternion.LookRotation(direction);
-            transform.rotation = Quaternion.Slerp(transform.rotation, targetRotation, rotationSpeed * Time.deltaTime);
+            float t = 1f - Mathf.Exp(-rotationSpeed * Time.deltaTime);
+            transform.rotation = Quaternion.Slerp(transform.rotation, targetRotation, t);
         }
     }
 
@@ -1007,44 +1446,6 @@ public class EnemyController : MonoBehaviour, IDamageable
                     forwarder = anim.gameObject.AddComponent<EnemyAnimationEvents>();
                 }
                 forwarder.Initialize(this);
-            }
-        }
-    }
-
-    /// <summary>
-    /// Automatically binds any custom event name added to openHitboxEventNames or closeHitboxEventNames in the Inspector!
-    /// </summary>
-    private void BindCustomAnimationClipEvents()
-    {
-        if (animator == null || animator.runtimeAnimatorController == null) return;
-
-        AnimationClip[] clips = animator.runtimeAnimatorController.animationClips;
-        if (clips == null) return;
-
-        foreach (var clip in clips)
-        {
-            if (clip == null) continue;
-            AnimationEvent[] events = clip.events;
-            if (events == null || events.Length == 0) continue;
-
-            bool modified = false;
-            for (int i = 0; i < events.Length; i++)
-            {
-                string fn = events[i].functionName;
-                if (string.IsNullOrEmpty(fn)) continue;
-
-                // If it's a custom event name in our Lists (other than the built-in hite / end), route it through OnCustomEnemyAnimEvent
-                if (fn != "hite" && fn != "end" && (IsOpenEventName(fn) || IsCloseEventName(fn)))
-                {
-                    events[i].stringParameter = fn;
-                    events[i].functionName = nameof(OnCustomEnemyAnimEvent);
-                    modified = true;
-                }
-            }
-
-            if (modified)
-            {
-                clip.events = events;
             }
         }
     }
@@ -1252,7 +1653,7 @@ public class EnemyController : MonoBehaviour, IDamageable
                 if (hb != null && hb.enabled && hb.gameObject != gameObject)
                 {
                     float radius = Mathf.Max(hb.bounds.extents.x, hb.bounds.extents.y, hb.bounds.extents.z, 0.45f);
-                    int count = Physics.OverlapSphereNonAlloc(hb.bounds.center, radius, overlapBuffer);
+                    int count = Physics.OverlapSphereNonAlloc(hb.bounds.center, radius, overlapBuffer, playerLayerMask);
                     for (int c = 0; c < count; c++)
                     {
                         if (TryApplyDamageToCollider(overlapBuffer[c]))
@@ -1301,13 +1702,17 @@ public class EnemyController : MonoBehaviour, IDamageable
     {
         if (other == null || other.transform.root == transform.root) return false;
 
-        PlayerHealth hp = other.GetComponentInParent<PlayerHealth>()
-                       ?? other.GetComponent<PlayerHealth>()
-                       ?? (other.CompareTag("Player") ? playerHealth : null);
+        PlayerHealth hp = other.GetComponentInParent<PlayerHealth>();
+        if (hp == null) hp = other.GetComponent<PlayerHealth>();
+        if (hp == null && other.CompareTag("Player")) hp = playerHealth;
 
         if (hp != null && !hp.IsDead)
         {
-            DealDamageToPlayerOnce(hp, other.ClosestPoint(transform.position));
+            Vector3 hitPt = (other is BoxCollider || other is SphereCollider || other is CapsuleCollider ||
+                             (other is MeshCollider mc && mc.convex))
+                ? other.ClosestPoint(transform.position)
+                : other.bounds.ClosestPoint(transform.position);
+            DealDamageToPlayerOnce(hp, hitPt);
             return true;
         }
 
@@ -1319,8 +1724,213 @@ public class EnemyController : MonoBehaviour, IDamageable
         if (hasDealtDamageThisSwing || targetPlayerHealth == null || targetPlayerHealth.IsDead) return;
 
         hasDealtDamageThisSwing = true;
-        PlayOptionalSfx(attackHitPlayerSfx, 0.9f);
-        targetPlayerHealth.TakeDamage(attackDamage, hitPoint);
+        DamageInfo incoming = DamageInfo.CreateBasic(
+            attackDamage,
+            hitPoint,
+            gameObject,
+            1.0f,
+            activeSwingAttackKind,
+            activeSwingDefenseFlags);
+        DamageResult res = targetPlayerHealth.ReceiveDamage(in incoming);
+        if (res.outcome == DamageOutcome.Hit || res.outcome == DamageOutcome.Killed)
+        {
+            PlayOptionalSfx(attackHitPlayerSfx, 0.9f);
+        }
+    }
+
+    /// <summary>
+    /// Called synchronously by PlayerDefenseController when the player lands a Perfect Parry on this enemy.
+    /// Interrupts normal mobs into vulnerable ParryStagger and deals heavy Stagger damage to Boss Asuka!
+    /// </summary>
+    public void OnAttackParried(Transform defender, float parryStaggerBurst, float recoilDistance)
+    {
+        if (isDead) return;
+
+        ExecuteCloseHitbox();
+        HideBossAoEWarningRing();
+        SetRangedAimLineVisible(false);
+        EnemyAttackDirector.Instance?.ReleaseAttackToken(this);
+
+        if (defender != null && recoilDistance > 0.05f)
+        {
+            Vector3 pushDir = transform.position - defender.position;
+            pushDir.y = 0f;
+            if (pushDir.sqrMagnitude > 0.001f)
+            {
+                ApplyNavMeshSafeDisplacement(pushDir.normalized * (isEliteOrBoss ? recoilDistance * 0.45f : recoilDistance));
+            }
+        }
+
+        if (isEliteOrBoss)
+        {
+            if (!isStunned && parryStaggerBurst > 0f)
+            {
+                currentStagger = Mathf.Max(0f, currentStagger - parryStaggerBurst);
+                if (BattleHUD.Instance != null)
+                {
+                    BattleHUD.Instance.ShowBossBar(enemyDisplayName, Mathf.Max(0f, currentHealth), maxHealth, currentStagger, maxStagger);
+                }
+
+                if (currentStagger <= 0f)
+                {
+                    TriggerStun();
+                    return;
+                }
+            }
+
+            // Interrupt current Boss combo/dash swing briefly so player gets a clean Riposte window
+            currentState?.Exit();
+            parryInterruptTimer = 0.65f;
+            ApplyTintColor(StunTintColor);
+            if (animator != null) animator.SetTrigger(AnimHurtHash);
+        }
+        else
+        {
+            currentState?.Exit();
+            parryInterruptTimer = 1.35f;
+            ApplyTintColor(StunTintColor);
+            if (animator != null) animator.SetTrigger(AnimHurtHash);
+        }
+    }
+
+    /// <summary>
+    /// Called by PlayerDefenseController's 360-degree Anti-Gank Shockwave Pulse.
+    /// Pushes surrounding mobs safely on NavMesh and interrupts their windups; deals Stagger to Bosses.
+    /// </summary>
+    public void OnShockwaveHit(Vector3 epicentre, float pushDistance, float interruptStaggerDuration, float bossStaggerDamage)
+    {
+        if (isDead) return;
+
+        if (isEliteOrBoss)
+        {
+            if (!isStunned && bossStaggerDamage > 0f)
+            {
+                currentStagger = Mathf.Max(0f, currentStagger - bossStaggerDamage);
+                if (BattleHUD.Instance != null)
+                {
+                    BattleHUD.Instance.ShowBossBar(enemyDisplayName, Mathf.Max(0f, currentHealth), maxHealth, currentStagger, maxStagger);
+                }
+                if (currentStagger <= 0f)
+                {
+                    TriggerStun();
+                }
+            }
+            return;
+        }
+
+        ExecuteCloseHitbox();
+        EnemyAttackDirector.Instance?.ReleaseAttackToken(this);
+        currentState?.Exit();
+
+        Vector3 pushDir = transform.position - epicentre;
+        pushDir.y = 0f;
+        if (pushDir.sqrMagnitude < 0.001f) pushDir = -transform.forward;
+        ApplyNavMeshSafeDisplacement(pushDir.normalized * pushDistance);
+
+        parryInterruptTimer = Mathf.Max(parryInterruptTimer, interruptStaggerDuration);
+        ApplyTintColor(StunTintColor);
+        if (animator != null) animator.SetTrigger(AnimHurtHash);
+    }
+
+    public bool IsSlowed => activeSlowTimer > 0f;
+    public bool IsBurning => activeBurnTimer > 0f;
+    public float EffectiveMoveSpeed => (hasEnteredBossPhase2 ? moveSpeed * bossPhase2SpeedMultiplier : moveSpeed) * (activeSlowTimer > 0f ? activeSlowMultiplier : 1f);
+
+    /// <summary>
+    /// Polymorphic OOP hook for EnemyController subclasses (BossEnemyController / MinionEnemyController)
+    /// to modulate incoming damage based on armor, poise, or active status effects.
+    /// </summary>
+    protected virtual float ComputeIncomingDamageMultiplier(in DamageInfo info) => 1.0f;
+
+    /// <summary>
+    /// Polymorphic OOP hook invoked when a Slow or Burn status effect is applied via IDamageable.
+    /// </summary>
+    protected virtual void OnStatusEffectApplied(in StatusEffectInfo effect) { }
+
+    /// <summary>
+    /// Polymorphic OOP hook invoked when an Elite/Boss enters Phase 2 Enrage (&lt;50% HP).
+    /// </summary>
+    protected virtual void OnEnterEnragedPhase() { }
+
+    public void ApplyStatusEffect(in StatusEffectInfo effect)
+    {
+        if (isDead || effect.type == StatusEffectType.None || effect.duration <= 0f) return;
+
+        if (effect.type == StatusEffectType.Slow)
+        {
+            float resist = isEliteOrBoss ? 0.5f : 1.0f;
+            float slowedFactor = Mathf.Lerp(1f, Mathf.Clamp(effect.magnitude, 0.25f, 0.95f), resist);
+            activeSlowMultiplier = Mathf.Min(activeSlowMultiplier, slowedFactor);
+            activeSlowTimer = Mathf.Max(activeSlowTimer, effect.duration * resist);
+            if (agent != null && agent.isActiveAndEnabled)
+            {
+                agent.speed = EffectiveMoveSpeed;
+            }
+        }
+        else if (effect.type == StatusEffectType.Burn)
+        {
+            activeBurnDps = Mathf.Max(activeBurnDps, Mathf.Max(1f, effect.magnitude));
+            activeBurnTimer = Mathf.Max(activeBurnTimer, effect.duration);
+        }
+
+        OnStatusEffectApplied(in effect);
+    }
+
+    private void TickStatusEffects(float dt)
+    {
+        if (activeSlowTimer > 0f)
+        {
+            activeSlowTimer -= dt;
+            if (activeSlowTimer <= 0f)
+            {
+                activeSlowTimer = 0f;
+                activeSlowMultiplier = 1f;
+                if (agent != null && agent.isActiveAndEnabled)
+                {
+                    agent.speed = EffectiveMoveSpeed;
+                }
+            }
+        }
+
+        if (activeBurnTimer > 0f && !isDead)
+        {
+            activeBurnTimer -= dt;
+            burnTickAccumulator += dt;
+            if (burnTickAccumulator >= 0.5f)
+            {
+                burnTickAccumulator -= 0.5f;
+                float tickDmg = Mathf.Max(1f, activeBurnDps * 0.5f);
+                TakeDamage(tickDmg, transform.position + Vector3.up * 1.1f, 0.15f);
+            }
+            if (activeBurnTimer <= 0f)
+            {
+                activeBurnTimer = 0f;
+                activeBurnDps = 0f;
+                burnTickAccumulator = 0f;
+            }
+        }
+    }
+
+    public DamageResult ReceiveDamage(in DamageInfo info)
+    {
+        if (isDead || info.damage <= 0f)
+            return DamageResult.Ignored;
+
+        bool wasStunned = isStunned;
+        float finalDmg = info.damage * Mathf.Max(0.1f, ComputeIncomingDamageMultiplier(in info));
+        TakeDamage(finalDmg, info.hitPoint, info.staggerMultiplier);
+
+        if (!isDead && !isEliteOrBoss && info.knockbackForce > 0.05f && info.attackDirection.sqrMagnitude > 0.001f)
+        {
+            ApplyNavMeshSafeDisplacement(info.attackDirection.normalized * info.knockbackForce);
+        }
+
+        return new DamageResult
+        {
+            outcome = isDead ? DamageOutcome.Killed : DamageOutcome.Hit,
+            finalHealthDamage = finalDmg,
+            triggeredStaggerBreak = !wasStunned && isStunned
+        };
     }
 
     public void SetAttackingState(bool attacking)
@@ -1430,7 +2040,8 @@ public class EnemyController : MonoBehaviour, IDamageable
         moveSpeed *= bossPhase2SpeedMultiplier;
         attackCooldown = Mathf.Max(0.75f, attackCooldown / bossPhase2SpeedMultiplier);
         if (agent != null && agent.isActiveAndEnabled)
-            agent.speed = moveSpeed;
+            agent.speed = EffectiveMoveSpeed;
+        OnEnterEnragedPhase();
         if (animator != null)
             animator.speed = bossPhase2SpeedMultiplier;
 
@@ -1450,6 +2061,9 @@ public class EnemyController : MonoBehaviour, IDamageable
         isEliteOrBoss = true;
         currentStagger = 0f;
         isStunned = true;
+        parryInterruptTimer = 0f;
+        currentState?.Exit();
+        EnemyAttackDirector.Instance?.ReleaseAttackToken(this);
         PlayOptionalSfx(stunBreakSfx, 1.0f, AudioKeys.Combat_BossStun);
         isAttacking = false;
         isTaunting = false;
@@ -1518,6 +2132,7 @@ public class EnemyController : MonoBehaviour, IDamageable
         hurtFlashCoroutine = null;
         currentState?.Exit();
         currentState = null;
+        EnemyAttackDirector.Instance?.UnregisterEnemy(this);
         SetRangedAimLineVisible(false);
         HideBossAoEWarningRing();
         ExecuteCloseHitbox();
@@ -1530,7 +2145,15 @@ public class EnemyController : MonoBehaviour, IDamageable
 
         if (isEliteOrBoss && BattleHUD.Instance != null)
         {
-            BattleHUD.Instance.HideBossBar();
+            bool anyBossRemaining = BattleHUD.Instance.UnregisterActiveBoss(this);
+            if (!anyBossRemaining)
+            {
+                AudioManager.ExitBossMusic();
+            }
+        }
+        else if (isEliteOrBoss)
+        {
+            AudioManager.ExitBossMusic();
         }
 
         if (animator != null)

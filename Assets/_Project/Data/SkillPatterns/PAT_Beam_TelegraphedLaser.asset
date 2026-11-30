@@ -51,15 +51,15 @@ MonoBehaviour:
   subPatternOnHit: {fileID: 0}
   customProjectilePrefab: {fileID: 0}
   telegraphWarningVFXPrefab: {fileID: 0}
-  muzzleCastVFXPrefab: {fileID: 8905603497275390351, guid: 28312f0dcea02bc4081d032ed9a16c0c, type: 3}
-  mainBodyVFXPrefab: {fileID: 0}
-  impactVFXPrefab: {fileID: 6777177059352860285, guid: a395d6dba7e4cff4da0db23df088b871, type: 3}
+  muzzleCastVFXPrefab: {fileID: 3000487611303679844, guid: c1e9b4c0960b6b14fa338caee268642a, type: 3}
+  mainBodyVFXPrefab: {fileID: 3708239971918037817, guid: e05e77a08fbc1524dbab0c7c1b72929c, type: 3}
+  impactVFXPrefab: {fileID: 2861291742944651824, guid: a6368ee4e335b094cab22c2f313fb91a, type: 3}
   splashWaveVFXPrefab: {fileID: 0}
   useWhiteBlueLightningVFX: 1
   themeColor: {r: 0.35, g: 0.85, b: 1, a: 1}
   visualScale: 1
   trailDetachDelay: 0.45
-  castSfx: {fileID: 0}
-  impactSfx: {fileID: 0}
+  castSfx: {fileID: 8300000, guid: 962eff965982f4143b52405bd5a63c07, type: 3}
+  impactSfx: {fileID: 8300000, guid: 68d3182037a7afc498c958a1831271f3, type: 3}
   hitStopDuration: 0.04
   shakeIntensity: 0.3

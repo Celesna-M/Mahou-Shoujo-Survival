@@ -27,7 +27,10 @@ public class EnemyAnimationEvents : MonoBehaviour
     private EnemyController GetEnemy()
     {
         if (enemyController == null)
-            enemyController = GetComponentInParent<EnemyController>() ?? GetComponent<EnemyController>();
+        {
+            enemyController = GetComponentInParent<EnemyController>();
+            if (enemyController == null) enemyController = GetComponent<EnemyController>();
+        }
         return enemyController;
     }
 
@@ -35,9 +38,9 @@ public class EnemyAnimationEvents : MonoBehaviour
     {
         if (animVfxController == null)
         {
-            animVfxController = (enemyController != null ? enemyController.GetComponent<AnimVFXController>() : null)
-                             ?? GetComponentInParent<AnimVFXController>()
-                             ?? GetComponent<AnimVFXController>();
+            if (enemyController != null) animVfxController = enemyController.GetComponent<AnimVFXController>();
+            if (animVfxController == null) animVfxController = GetComponentInParent<AnimVFXController>();
+            if (animVfxController == null) animVfxController = GetComponent<AnimVFXController>();
         }
         return animVfxController;
     }

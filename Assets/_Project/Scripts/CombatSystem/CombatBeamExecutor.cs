@@ -15,6 +15,7 @@ public class CombatBeamExecutor : MonoBehaviour
     private CombatSkillPattern_SO activePattern;
     private GameObject casterObj;
     private Transform casterTransform;
+    private VFXAnchorRig cachedCasterAnchorRig;
     private IDamageable casterDamageable;
     private bool isEnemyBeam;
     private LayerMask targetLayers;
@@ -70,7 +71,18 @@ public class CombatBeamExecutor : MonoBehaviour
         activePattern = pattern;
         casterObj = caster;
         casterTransform = caster != null ? caster.transform : null;
-        casterDamageable = caster != null ? (caster.GetComponentInParent<IDamageable>() ?? caster.GetComponent<IDamageable>()) : null;
+        cachedCasterAnchorRig = null;
+        if (casterTransform != null)
+        {
+            cachedCasterAnchorRig = casterTransform.GetComponent<VFXAnchorRig>();
+            if (cachedCasterAnchorRig == null) cachedCasterAnchorRig = casterTransform.GetComponentInParent<VFXAnchorRig>();
+        }
+        casterDamageable = null;
+        if (caster != null)
+        {
+            casterDamageable = caster.GetComponentInParent<IDamageable>();
+            if (casterDamageable == null) casterDamageable = caster.GetComponent<IDamageable>();
+        }
         isEnemyBeam = firedByEnemy;
         returnToPoolCallback = onReturnToPool;
 
@@ -183,10 +195,12 @@ public class CombatBeamExecutor : MonoBehaviour
         float dt = Time.deltaTime;
         phaseTimer -= dt;
 
-        // Keep beam anchored to caster for channeling / sweeping / cross beams
+        // Keep beam anchored to caster for channeling / sweeping / cross beams (Zero-GC cached rig lookup)
         if (casterTransform != null && activePattern.patternPreset != CombatPatternPreset.OrbitalSkyBeam)
         {
-            Vector3 anchorPos = VFXAnchorRig.ResolvePosition(casterTransform, VFXSpawnAnchor.Muzzle);
+            Vector3 anchorPos = cachedCasterAnchorRig != null
+                ? cachedCasterAnchorRig.GetAnchorPosition(VFXSpawnAnchor.Muzzle)
+                : casterTransform.position + Vector3.up * 1.15f + casterTransform.forward * 0.55f;
             transform.position = anchorPos;
         }
 
@@ -233,9 +247,17 @@ public class CombatBeamExecutor : MonoBehaviour
     {
         if (activePattern.patternPreset == CombatPatternPreset.OrbitalSkyBeam)
         {
-            Vector3 skyTop = orbitalTargetPos + Vector3.up * Mathf.Max(14f, activePattern.beamRange);
+            float skyHeight = Mathf.Max(14f, activePattern.beamRange);
+            Vector3 skyTop = orbitalTargetPos + Vector3.up * skyHeight;
             beamLines[0].SetPosition(0, skyTop);
             beamLines[0].SetPosition(1, orbitalTargetPos);
+
+            if (spawnedBodyVfx != null)
+            {
+                float widthScale = Mathf.Max(0.25f, activePattern.beamWidth * activePattern.visualScale);
+                spawnedBodyVfx.transform.SetPositionAndRotation(skyTop, Quaternion.LookRotation(Vector3.down));
+                spawnedBodyVfx.transform.localScale = new Vector3(widthScale, widthScale, skyHeight);
+            }
 
             if (dealDamage)
             {
@@ -261,6 +283,14 @@ public class CombatBeamExecutor : MonoBehaviour
             beamLines[i].SetPosition(0, start);
             beamLines[i].SetPosition(1, end);
 
+            // Sync pooled 3D beam body VFX orientation (+Z forward) & exact raycast length
+            if (i == 0 && spawnedBodyVfx != null)
+            {
+                float widthScale = Mathf.Max(0.25f, activePattern.beamWidth * activePattern.visualScale);
+                spawnedBodyVfx.transform.SetPositionAndRotation(start, Quaternion.LookRotation(dir));
+                spawnedBodyVfx.transform.localScale = new Vector3(widthScale, widthScale, Mathf.Max(0.5f, len));
+            }
+
             if (dealDamage)
             {
                 ApplyBeamCapsuleDamage(start, end, activePattern.beamWidth * 0.5f);
@@ -280,11 +310,19 @@ public class CombatBeamExecutor : MonoBehaviour
             Collider col = hitBuffer[i].collider;
             if (col == null || IsFriendly(col)) continue;
 
-            IDamageable dmg = col.GetComponentInParent<IDamageable>() ?? col.GetComponent<IDamageable>();
+            IDamageable dmg = col.GetComponentInParent<IDamageable>();
+            if (dmg == null) dmg = col.GetComponent<IDamageable>();
             if (dmg != null && !dmg.IsDead && tickDamaged.Add(dmg))
             {
-                Vector3 hitPt = hitBuffer[i].point.sqrMagnitude > 0.001f ? hitBuffer[i].point : col.ClosestPoint(start);
-                dmg.TakeDamage(damagePerTick, hitPt);
+                Vector3 hitPt = hitBuffer[i].point.sqrMagnitude > 0.001f ? hitBuffer[i].point : SafeClosestPoint(col, start);
+                AttackKind kind = isEnemyBeam ? AttackKind.EnemyAoE : AttackKind.Skill;
+                DefenseFlags flags = isEnemyBeam ? DefenseFlags.Blockable : DefenseFlags.None;
+                DamageInfo info = DamageInfo.CreateBasic(damagePerTick, hitPt, casterObj, 1f, kind, flags);
+                info.attackOrigin = start;
+                Vector3 dir = hitPt - start;
+                dir.y = 0f;
+                if (dir.sqrMagnitude > 0.0001f) info.attackDirection = dir.normalized;
+                dmg.ReceiveDamage(in info);
 
                 UniversalVFXManager.SpawnAtPoint(
                     VFXEventType.ProjectileImpact,
@@ -297,6 +335,17 @@ public class CombatBeamExecutor : MonoBehaviour
                     false);
             }
         }
+    }
+
+    private static Vector3 SafeClosestPoint(Collider col, Vector3 point)
+    {
+        if (col == null) return point;
+        if (col is BoxCollider || col is SphereCollider || col is CapsuleCollider ||
+            (col is MeshCollider meshCol && meshCol.convex))
+        {
+            return col.ClosestPoint(point);
+        }
+        return col.bounds.ClosestPoint(point);
     }
 
     private bool IsFriendly(Collider col)

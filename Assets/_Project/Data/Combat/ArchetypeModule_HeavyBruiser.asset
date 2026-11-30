@@ -1,0 +1,22 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: d01060b6b040025488a17889af34f022, type: 3}
+  m_Name: ArchetypeModule_HeavyBruiser
+  m_EditorClassIdentifier: Assembly-CSharp::HeavyBruiserModule_SO
+  moduleDisplayName: Heavy Bruiser (Poise & Seismic Parry)
+  moduleSummary: Finisher Hyper-Armor + wide cleave + heavy Boss Stagger + Seismic
+    Shockwave on Perfect Parry.
+  heavyAnimSpeedMultiplier: 0.88
+  cleaveRadiusMultiplier: 1.45
+  staggerBonusMultiplier: 1.6
+  finisherHyperArmorDR: 0.4
+  seismicShockwaveOnParry: 1

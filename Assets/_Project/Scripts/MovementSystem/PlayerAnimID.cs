@@ -1,22 +1,14 @@
+using System.Collections.Generic;
 using UnityEngine;
 
 /// <summary>
-/// MovementSystem: มาตรฐานพารามิเตอร์พื้นฐานของ Animator โดยใช้ Parameter เดิมที่มีอยู่เป็น Base
-/// และเพิ่ม Parameter สำหรับการทำแอนิเมชันสายใกล้/สายไกล + ท่า Skill (ลบ Execute ออกทั้งหมดแล้ว)
-///
-/// [Base Parameters เดิมที่คงไว้ 100%]
-/// - Float   : Speed, x, y
-/// - Bool    : InCombat
-/// - Trigger : Attack, Hurt, Dodge
-///
-/// [Standard Parameters ที่เพิ่มสำหรับ Anim ตัวละครใหม่หลังจากนี้]
-/// - Bool    : IsMoving, IsGrounded
-/// - Int     : ComboStep (0-3), ArchetypeID (0 = สายใกล้เร็ว, 1 = สายใกล้หนัก, 2 = สายไกล)
-/// - Trigger : Skill (แทนที่ Execute), Dead
+/// MovementSystem: Zero-GC cached Animator Parameter Hash registry & safe setters.
+/// Caches parameter hash sets per RuntimeAnimatorController EntityId so SafeSet* never calls
+/// Animator.parameters (which allocates a managed array on every invocation).
 /// </summary>
 public static class PlayerAnimID
 {
-    // === 1. Existing Base Parameters (ใช้เป็น Base เดิม 100%) ===
+    // === 1. Existing Base Parameters ===
     public static readonly int Speed = Animator.StringToHash("Speed");
     public static readonly int X = Animator.StringToHash("x");
     public static readonly int Y = Animator.StringToHash("y");
@@ -25,13 +17,17 @@ public static class PlayerAnimID
     public static readonly int Hurt = Animator.StringToHash("Hurt");
     public static readonly int Dodge = Animator.StringToHash("Dodge");
 
-    // === 2. Extended Base Parameters (สำหรับ Anim ตัวละครสายใกล้ / สายไกล / Skill หลังจากนี้) ===
+    // === 2. Extended Base Parameters ===
     public static readonly int IsMoving = Animator.StringToHash("IsMoving");
     public static readonly int IsGrounded = Animator.StringToHash("IsGrounded");
     public static readonly int ComboStep = Animator.StringToHash("ComboStep");
     public static readonly int ArchetypeID = Animator.StringToHash("ArchetypeID");
     public static readonly int Skill = Animator.StringToHash("Skill");
     public static readonly int Dead = Animator.StringToHash("Dead");
+    public static readonly int IsGuarding = Animator.StringToHash("IsGuarding");
+    public static readonly int Parry = Animator.StringToHash("Parry");
+    public static readonly int Counter = Animator.StringToHash("Counter");
+    public static readonly int Shockwave = Animator.StringToHash("Shockwave");
 
     // === 3. Standard State Names ===
     public const string STATE_IDLE = "Fight Idle";
@@ -39,20 +35,57 @@ public static class PlayerAnimID
     public const string STATE_SKILL = "Skill";
     public const string STATE_DODGE = "Dodge";
 
+    private static readonly Dictionary<EntityId, HashSet<int>> ControllerParamCache = new Dictionary<EntityId, HashSet<int>>(8);
+
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+    private static void ClearCacheOnDomainReload()
+    {
+        ControllerParamCache.Clear();
+    }
+
     public static bool HasParameter(Animator anim, int paramHash)
     {
-        if (anim == null || anim.runtimeAnimatorController == null) return false;
-        AnimatorControllerParameter[] parameters = anim.parameters;
-        for (int i = 0; i < parameters.Length; i++)
+        if (anim == null) return false;
+        RuntimeAnimatorController ctrl = anim.runtimeAnimatorController;
+        if (ctrl == null) return false;
+
+        EntityId ctrlId = ctrl.GetEntityId();
+        if (!ControllerParamCache.TryGetValue(ctrlId, out HashSet<int> hashes))
         {
-            if (parameters[i].nameHash == paramHash) return true;
+            hashes = new HashSet<int>();
+            AnimatorControllerParameter[] parameters = anim.parameters;
+            for (int i = 0; i < parameters.Length; i++)
+            {
+                hashes.Add(parameters[i].nameHash);
+            }
+            ControllerParamCache[ctrlId] = hashes;
         }
-        return false;
+
+        return hashes.Contains(paramHash);
+    }
+
+    public static void InvalidateControllerCache(RuntimeAnimatorController controller)
+    {
+        if (controller != null)
+        {
+            ControllerParamCache.Remove(controller.GetEntityId());
+        }
     }
 
     public static void SafeSetFloat(Animator anim, int paramHash, float value)
     {
         if (HasParameter(anim, paramHash)) anim.SetFloat(paramHash, value);
+    }
+
+    public static void SafeSetFloat(Animator anim, int paramHash, float value, float dampTime, float deltaTime)
+    {
+        if (HasParameter(anim, paramHash))
+        {
+            if (dampTime > 0.001f && deltaTime > 0f)
+                anim.SetFloat(paramHash, value, dampTime, deltaTime);
+            else
+                anim.SetFloat(paramHash, value);
+        }
     }
 
     public static void SafeSetBool(Animator anim, int paramHash, bool value)
@@ -75,17 +108,3 @@ public static class PlayerAnimID
         if (HasParameter(anim, paramHash)) anim.ResetTrigger(paramHash);
     }
 }
-
-/* ============================================================================
- * คำอธิบายการทำงานของโค้ดและฟังก์ชันทั้งหมดใน PlayerAnimID.cs (MovementSystem)
- * (ส่วนนี้เป็นคอมเมนต์ล้วน 100% — คอมไพเลอร์และระบบเกมจะไม่นำไปรันเด็ดขาด)
- *
- * 1. Existing Base Parameters (Speed, x, y, InCombat, Attack, Hurt, Dodge)
- *    - คงพารามิเตอร์เดิมทั้งหมดของโปรเจกต์ไว้ 100% เพื่อให้ Animator เดิมและ PlayerMovement ทำงานได้ทันทีโดยไม่พัง
- *
- * 2. Extended Base Parameters (IsMoving, IsGrounded, ComboStep, ArchetypeID, Skill, Dead)
- *    - เพิ่มพารามิเตอร์มาตรฐานสำหรับแยกแอนิเมชันสายใกล้/สายไกล และแทนที่ Execute ด้วย Skill
- *
- * 3. SafeSetFloat / SafeSetBool / SafeSetInt / SafeSetTrigger
- *    - เช็กว่า Animator มีพารามิเตอร์นั้นจริงก่อนสั่งตั้งค่า ป้องกัน Warning ใน Console
- * ============================================================================ */

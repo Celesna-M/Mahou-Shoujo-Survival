@@ -41,6 +41,9 @@ MonoBehaviour:
   rangedBeamWidth: 0.85
   comboSkillPatterns: []
   activeSkillPattern: {fileID: 0}
+  meleeProfile: {fileID: 11400000, guid: f13016a89254a674a8be3fef67e102a4, type: 2}
+  defenseProfile: {fileID: 11400000, guid: d3a979d7884563d4d865baed29996367, type: 2}
+  meleeArchetypeModule: {fileID: 11400000, guid: 27fcfa0ac10a8ea4cb456731d2ab1c3a, type: 2}
   animVFXLibrary: {fileID: 11400000, guid: af8bb98388bbcd84eb2429308b5a800c, type: 2}
   useWhiteBlueLightningVFX: 0
   customMuzzleVFXPrefab: {fileID: 0}

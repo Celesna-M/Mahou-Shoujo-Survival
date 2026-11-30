@@ -26,10 +26,24 @@ public class PlayerCharacterLoader : MonoBehaviour
     private GameObject spawnedVisualInstance;
     private const BindingFlags PrivateOrPublicInstance = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
 
+    /// <summary>
+    /// Set briefly by StagePlayerSpawner when instantiating a complete playable character prefab
+    /// so Awake() does not spawn a nested duplicate copy of itself.
+    /// </summary>
+    public static bool SuppressNextAutoSwap;
+
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+    private static void ResetStatics()
+    {
+        SuppressNextAutoSwap = false;
+    }
+
     public GameObject SpawnedVisualInstance => spawnedVisualInstance;
 
     private void Awake()
     {
+        if (SuppressNextAutoSwap) return;
+
         CharacterData_SO dataToLoad = ResolveActiveCharacterData(out bool preserveLobbyStats);
         if (dataToLoad == null) return;
 
@@ -121,11 +135,8 @@ public class PlayerCharacterLoader : MonoBehaviour
             spawnedVisualInstance.transform.localRotation = Quaternion.identity;
             spawnedVisualInstance.transform.localScale = data.modelLocalScale;
 
-            // Remove any accidental duplicate CharacterController on the visual prefab so it never fights Player_Root
-            if (spawnedVisualInstance.TryGetComponent<CharacterController>(out var dupCC))
-            {
-                Destroy(dupCC);
-            }
+            // Strip any accidental duplicate gameplay components if a legacy full player prefab (e.g. 3.prefab) was assigned as visual model!
+            StripDuplicateGameplayComponents(spawnedVisualInstance);
 
             activeAnimator = spawnedVisualInstance.GetComponentInChildren<Animator>(true);
             activeRenderer = spawnedVisualInstance.GetComponentInChildren<Renderer>(true);
@@ -147,10 +158,12 @@ public class PlayerCharacterLoader : MonoBehaviour
         }
 
         // 2. Auto-attach & refresh Universal VFXAnchorRig + AnimVFXController on Player_Root so all VFX spawn at exact positions
-        var vfxRig = GetComponent<VFXAnchorRig>() ?? gameObject.AddComponent<VFXAnchorRig>();
+        var vfxRig = GetComponent<VFXAnchorRig>();
+        if (vfxRig == null) vfxRig = gameObject.AddComponent<VFXAnchorRig>();
         vfxRig.RefreshBoneAnchors(activeAnimator);
 
-        var animVfx = GetComponent<AnimVFXController>() ?? gameObject.AddComponent<AnimVFXController>();
+        var animVfx = GetComponent<AnimVFXController>();
+        if (animVfx == null) animVfx = gameObject.AddComponent<AnimVFXController>();
         animVfx.RefreshAnchorRig(vfxRig);
         if (data.animVFXLibrary != null)
         {
@@ -165,51 +178,58 @@ public class PlayerCharacterLoader : MonoBehaviour
         var movement = GetComponent<PlayerMovement>();
         if (movement != null)
         {
-            if (activeAnimator != null) SetField(movement, "animator", activeAnimator);
-            SetField(movement, "moveSpeed", resolvedMoveSpeed);
+            movement.ConfigureCharacterStats(activeAnimator, resolvedMoveSpeed);
         }
 
         var health = GetComponent<PlayerHealth>();
         if (health != null)
         {
-            if (activeAnimator != null) SetField(health, "animator", activeAnimator);
-            if (activeRenderer != null) SetField(health, "playerRenderer", activeRenderer);
-            SetField(health, "baseMaxHealth", resolvedBaseHp);
+            health.ConfigureVisualsAndBaseHp(activeAnimator, activeRenderer, resolvedBaseHp);
         }
 
         var combat = GetComponent<PlayerCombat>();
         if (combat != null)
         {
-            if (activeAnimator != null) SetField(combat, "animator", activeAnimator);
+            Transform rightHand = (activeAnimator != null && activeAnimator.isHuman)
+                ? activeAnimator.GetBoneTransform(HumanBodyBones.RightHand)
+                : null;
+            combat.ConfigureVisualReferences(activeAnimator, rightHand, preserveLobbyStats && prog != null ? prog.SelectedCharacterBaseAtk : -1f);
             if (!preserveLobbyStats)
             {
                 combat.ApplyCharacterData(data);
             }
-            else if (prog != null)
+            else
             {
-                SetField(combat, "damage", prog.SelectedCharacterBaseAtk);
-            }
-
-            // Auto-wire a fire point on the right hand bone if available
-            if (activeAnimator != null && activeAnimator.isHuman)
-            {
-                Transform rightHand = activeAnimator.GetBoneTransform(HumanBodyBones.RightHand);
-                if (rightHand != null)
-                {
-                    SetField(combat, "rangedFirePoint", rightHand);
-                }
+                var meleeExec = GetComponent<MeleeComboExecutor>();
+                var defenseCtrl = GetComponent<PlayerDefenseController>();
+                meleeExec?.ApplyCharacterProfiles(data.meleeProfile, data.meleeArchetypeModule, data.themeColor);
+                defenseCtrl?.ApplyDefenseProfile(data.defenseProfile, activeAnimator);
             }
         }
     }
 
-    private static void SetField(object target, string fieldName, object value)
+    private static void StripDuplicateGameplayComponents(GameObject visualRoot)
     {
-        if (target == null) return;
-        FieldInfo fi = target.GetType().GetField(fieldName, PrivateOrPublicInstance);
-        if (fi != null)
-        {
-            fi.SetValue(target, value);
-        }
+        if (visualRoot == null) return;
+        DestroyIfPresent<CharacterController>(visualRoot);
+        DestroyIfPresent<PlayerMovement>(visualRoot);
+        DestroyIfPresent<PlayerCombat>(visualRoot);
+        DestroyIfPresent<PlayerHealth>(visualRoot);
+        DestroyIfPresent<PlayerLockOn>(visualRoot);
+        DestroyIfPresent<PlayerStamina>(visualRoot);
+        DestroyIfPresent<PlayerStateMachine>(visualRoot);
+        DestroyIfPresent<PlayerInputReader>(visualRoot);
+        DestroyIfPresent<PlayerDefenseController>(visualRoot);
+        DestroyIfPresent<MeleeComboExecutor>(visualRoot);
+        var impulses = visualRoot.GetComponents<Unity.Cinemachine.CinemachineImpulseSource>();
+        for (int i = 0; i < impulses.Length; i++) Destroy(impulses[i]);
+        if (visualRoot.TryGetComponent<CapsuleCollider>(out var cap)) Destroy(cap);
+    }
+
+    private static void DestroyIfPresent<T>(GameObject target) where T : Component
+    {
+        var comps = target.GetComponents<T>();
+        for (int i = 0; i < comps.Length; i++) Destroy(comps[i]);
     }
 }
 

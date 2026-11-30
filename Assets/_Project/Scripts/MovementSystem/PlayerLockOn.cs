@@ -1,18 +1,17 @@
+using System;
 using System.Collections.Generic;
 using Unity.Cinemachine;
 using UnityEngine;
-using UnityEngine.InputSystem;
 using UnityEngine.UI;
 
 /// <summary>
-/// HoYoverse / Zenless Zone Zero Style Cinematic Lock-On System (Zero-GC Hot Path Edition)
-/// - Wide, readable action framing via dual smooth anchors (FollowAnchor + weighted LookAtAnchor) on CM_LockOn.
-/// - Seamless FreeLook yaw/pitch handoff via CinemachineOrbitalFollow on unlock (zero camera snap).
-/// - Trigger-safe NonAlloc Line-of-Sight check (ignores Triggers, Player, and Target's own colliders).
-/// - Auto-switches smoothly to the next highest-priority enemy when the locked target dies.
-/// - Zero-GC pulsing UI Reticle updated in LateUpdate() AFTER CinemachineBrain (zero 1-frame jitter),
-///   supporting a custom Sprite (ToggleOff_Bright) or custom Inspector RectTransform.
+/// MovementSystem: HoYoverse / ZZZ-Style Build-Proof Lock-On System (Zero-GC Hot Path Edition).
+/// - Runs at [DefaultExecutionOrder(200)] so LateUpdate reticle projection executes AFTER CinemachineBrain (zero 1-frame jitter).
+/// - Unified KB+M & Gamepad input via PlayerInputReader (Mouse Scroll / C / Z / D-Pad / Right-Stick flick target switching).
+/// - Frame-rate-independent exponential smoothing (1 - Exp(-k * dt)) and non-fighting rotation ownership.
+/// - Clean OnDisable unlock and cached Comparison delegates (zero GC during target sorting).
 /// </summary>
+[DefaultExecutionOrder(200)]
 public class PlayerLockOn : MonoBehaviour
 {
     [Header("1. Detection Settings")]
@@ -32,7 +31,7 @@ public class PlayerLockOn : MonoBehaviour
     [SerializeField] private float targetHeightOffset = 1.2f;
 
     [Header("2. ZZZ Wide Cinematic Framing & Tracking")]
-    [Tooltip("Player facing rotation smoothing toward the locked target (paused during Dodge rolls).")]
+    [Tooltip("Player facing rotation smoothing toward the locked target when idle/attacking (yielded to PlayerMovement while moving).")]
     [SerializeField] private float playerRotateSmoothing = 12f;
 
     [Tooltip("Fallback main camera look smoothing when no Cinemachine lockOnCamera is assigned.")]
@@ -90,32 +89,60 @@ public class PlayerLockOn : MonoBehaviour
     private Transform currentTarget;
     private IDamageable currentTargetDamageable;
     private PlayerMovement playerMovement;
+    private PlayerInputReader inputReader;
     private PlayerHealth playerHealth;
     private Camera mainCamera;
     private CinemachineOrbitalFollow cachedFreeLookOrbital;
     private CinemachineThirdPersonFollow cachedLockOnFollow;
+    private Canvas reticleParentCanvas;
+    private RectTransform reticleParentRect;
 
-    // Pre-allocated runtime anchors (zero GC, reused across all lock-ons)
+    // Pre-allocated runtime anchors & cached delegates (Zero-GC)
     private Transform lockOnFollowAnchor;
     private Transform lockOnLookAtAnchor;
     private GameObject autoCreatedReticleCanvas;
+    private Image cachedReticleImage;
+
+    private static Sprite cachedFallbackReticleSprite;
+    private static Texture2D cachedFallbackReticleTex;
 
     private readonly List<Transform> detectedTargets = new List<Transform>(16);
     private readonly Collider[] overlapBuffer = new Collider[32];
     private readonly RaycastHit[] losHitBuffer = new RaycastHit[12];
+    private Comparison<Transform> cachedPriorityComparison;
+    private Comparison<Transform> cachedAngleComparison;
+
     private float switchCooldown = 0.2f;
     private float switchTimer = 0f;
 
     public bool IsLockedOn => currentTarget != null;
     public Transform CurrentTarget => currentTarget;
+    public Sprite LockOnReticleSprite => lockOnReticleSprite;
+
+    /// <summary>
+    /// Recording Clean-HUD hook (F1 in ShowcaseSandbox): hides the Lock-On reticle without breaking lock-on tracking.
+    /// </summary>
+    public static bool SuppressReticleForRecording { get; set; }
+
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+    private static void ResetStatics()
+    {
+        cachedFallbackReticleSprite = null;
+        cachedFallbackReticleTex = null;
+        SuppressReticleForRecording = false;
+    }
 
     private void Awake()
     {
         playerMovement = GetComponent<PlayerMovement>();
+        inputReader = GetComponent<PlayerInputReader>();
         playerHealth = GetComponent<PlayerHealth>();
         mainCamera = (PersistentPlayerCameraRig.Instance != null && PersistentPlayerCameraRig.Instance.MainCamera != null)
             ? PersistentPlayerCameraRig.Instance.MainCamera
             : Camera.main;
+
+        cachedPriorityComparison = CompareTargetPriority;
+        cachedAngleComparison = CompareTargetAngleClockwise;
 
         if (enemyLayers.value == 0)
         {
@@ -123,8 +150,20 @@ public class PlayerLockOn : MonoBehaviour
             enemyLayers = (enemyLayer != -1) ? (1 << enemyLayer) : ~LayerMask.GetMask("Player", "Ignore Raycast", "UI");
         }
 
+        // Ensure Obstacle layer (6) is always respected alongside Default (0)
+        int obstacleLayer = LayerMask.NameToLayer("Obstacle");
+        if (obstacleLayers.value == 0)
+        {
+            obstacleLayers = (1 << 0) | (obstacleLayer != -1 ? (1 << obstacleLayer) : 0);
+        }
+        else if (obstacleLayer != -1)
+        {
+            obstacleLayers |= (1 << obstacleLayer);
+        }
+
         CacheCameraComponents();
         EnsureLockOnAnchors();
+        CacheReticleCanvas();
 
         if (lockOnUIMarker != null)
         {
@@ -140,6 +179,13 @@ public class PlayerLockOn : MonoBehaviour
         {
             cachedLockOnFollow.CameraDistance = Mathf.Max(2.5f, lockOnCameraDistance);
         }
+    }
+
+    private void CacheReticleCanvas()
+    {
+        if (lockOnUIMarker == null) return;
+        reticleParentCanvas = lockOnUIMarker.GetComponentInParent<Canvas>();
+        reticleParentRect = lockOnUIMarker.parent as RectTransform;
     }
 
     private void EnsureLockOnAnchors()
@@ -161,12 +207,17 @@ public class PlayerLockOn : MonoBehaviour
 
     private void EnsureReticleMarker()
     {
-        if (lockOnUIMarker != null) return;
+        if (lockOnUIMarker != null)
+        {
+            if (reticleParentCanvas == null) CacheReticleCanvas();
+            EnsureReticleImageValid(lockOnUIMarker);
+            return;
+        }
 
         GameObject canvasObj = new GameObject("[LockOn_ReticleCanvas]");
         Canvas canvas = canvasObj.AddComponent<Canvas>();
         canvas.renderMode = RenderMode.ScreenSpaceOverlay;
-        canvas.sortingOrder = 50;
+        canvas.sortingOrder = 10;
 
         CanvasScaler scaler = canvasObj.AddComponent<CanvasScaler>();
         scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
@@ -179,25 +230,130 @@ public class PlayerLockOn : MonoBehaviour
         reticleObj.transform.SetParent(canvasObj.transform, false);
 
         RectTransform rt = reticleObj.AddComponent<RectTransform>();
-        rt.sizeDelta = reticleSize;
+        Vector2 safeSize = (reticleSize.x > 4f && reticleSize.y > 4f) ? reticleSize : new Vector2(68f, 68f);
+        rt.sizeDelta = safeSize;
         rt.anchorMin = new Vector2(0.5f, 0.5f);
         rt.anchorMax = new Vector2(0.5f, 0.5f);
         rt.pivot = new Vector2(0.5f, 0.5f);
+        rt.localScale = Vector3.one;
 
         Image img = reticleObj.AddComponent<Image>();
-        img.sprite = lockOnReticleSprite;
+        cachedReticleImage = img;
         img.color = reticleTintColor;
         img.preserveAspect = true;
         img.raycastTarget = false;
 
+        Sprite resolvedSprite = ResolveReticleSprite();
+        img.sprite = resolvedSprite;
+        // Strict anti-white-square guard: NEVER display an Image with sprite == null
+        img.enabled = resolvedSprite != null;
+
         lockOnUIMarker = rt;
+        CacheReticleCanvas();
         lockOnUIMarker.gameObject.SetActive(false);
     }
 
-    /// <summary>
-    /// Re-links this PlayerLockOn instance to the persistent cross-stage camera rig.
-    /// Called automatically by PersistentPlayerCameraRig when a player spawns in a new stage.
-    /// </summary>
+    private void EnsureReticleImageValid(RectTransform marker)
+    {
+        if (marker == null) return;
+
+        if (cachedReticleImage == null)
+        {
+            cachedReticleImage = marker.GetComponent<Image>();
+            if (cachedReticleImage == null)
+            {
+                cachedReticleImage = marker.GetComponentInChildren<Image>(true);
+            }
+        }
+
+        if (cachedReticleImage != null)
+        {
+            if (cachedReticleImage.sprite == null)
+            {
+                cachedReticleImage.sprite = ResolveReticleSprite();
+            }
+            cachedReticleImage.preserveAspect = true;
+            cachedReticleImage.raycastTarget = false;
+            cachedReticleImage.enabled = cachedReticleImage.sprite != null;
+        }
+    }
+
+    private Sprite ResolveReticleSprite()
+    {
+        if (lockOnReticleSprite != null)
+        {
+            return lockOnReticleSprite;
+        }
+
+        // Inherit the default character's (3.prefab) Lock-On reticle sprite automatically for full roster parity
+        CharacterRoster_SO roster = CharacterRoster_SO.LoadDefault();
+        if (roster != null && roster.defaultPlayerShellPrefab != null)
+        {
+            if (roster.defaultPlayerShellPrefab.TryGetComponent<PlayerLockOn>(out var defaultLockOn) &&
+                defaultLockOn.lockOnReticleSprite != null)
+            {
+                lockOnReticleSprite = defaultLockOn.lockOnReticleSprite;
+                return lockOnReticleSprite;
+            }
+        }
+
+        // Safe procedural transparent target ring fallback (eliminates solid white square UI forever)
+        lockOnReticleSprite = GetOrCreateFallbackReticleSprite();
+        return lockOnReticleSprite;
+    }
+
+    private static Sprite GetOrCreateFallbackReticleSprite()
+    {
+        if (cachedFallbackReticleSprite != null) return cachedFallbackReticleSprite;
+
+        const int size = 64;
+        Texture2D tex = new Texture2D(size, size, TextureFormat.RGBA32, false);
+        tex.name = "FallbackLockOnReticle_Tex";
+        tex.wrapMode = TextureWrapMode.Clamp;
+        tex.filterMode = FilterMode.Bilinear;
+
+        Color32[] pixels = new Color32[size * size];
+        float half = (size - 1) * 0.5f;
+        float outerR = size * 0.44f;
+        float innerR = size * 0.34f;
+        float dotR = size * 0.08f;
+
+        for (int y = 0; y < size; y++)
+        {
+            for (int x = 0; x < size; x++)
+            {
+                float dx = x - half;
+                float dy = y - half;
+                float dist = Mathf.Sqrt(dx * dx + dy * dy);
+
+                float ringAlpha = 0f;
+                if (dist >= innerR - 1f && dist <= outerR + 1f)
+                {
+                    float edgeIn = Mathf.Clamp01(dist - (innerR - 1f));
+                    float edgeOut = Mathf.Clamp01((outerR + 1f) - dist);
+                    ringAlpha = Mathf.Min(edgeIn, edgeOut);
+                }
+
+                float dotAlpha = Mathf.Clamp01(dotR + 1f - dist);
+                float alpha = Mathf.Max(ringAlpha, dotAlpha);
+                byte a = (byte)Mathf.RoundToInt(Mathf.Clamp01(alpha) * 255f);
+                pixels[y * size + x] = new Color32(255, 255, 255, a);
+            }
+        }
+
+        tex.SetPixels32(pixels);
+        tex.Apply(false, true);
+
+        cachedFallbackReticleTex = tex;
+        cachedFallbackReticleSprite = Sprite.Create(
+            tex,
+            new Rect(0f, 0f, size, size),
+            new Vector2(0.5f, 0.5f),
+            100f);
+        cachedFallbackReticleSprite.name = "FallbackLockOnReticle_Sprite";
+        return cachedFallbackReticleSprite;
+    }
+
     public void BindCameraRig(
         Camera cam,
         CinemachineCamera freeLook,
@@ -221,11 +377,26 @@ public class PlayerLockOn : MonoBehaviour
         }
     }
 
+    private void OnEnable()
+    {
+        if (inputReader == null) inputReader = GetComponent<PlayerInputReader>();
+        if (inputReader != null)
+        {
+            inputReader.OnLockOnPressed += HandleLockOnPressed;
+            inputReader.OnLockTargetSwitch += HandleTargetSwitchCommand;
+        }
+    }
+
     private void Start()
     {
-        if (playerMovement != null && playerMovement.InputActions != null)
+        if (inputReader == null)
         {
-            playerMovement.InputActions.Player.LockOn.performed += OnLockOnInput;
+            inputReader = GetComponent<PlayerInputReader>();
+            if (inputReader != null)
+            {
+                inputReader.OnLockOnPressed += HandleLockOnPressed;
+                inputReader.OnLockTargetSwitch += HandleTargetSwitchCommand;
+            }
         }
 
         if (lockOnCamera != null)
@@ -234,13 +405,22 @@ public class PlayerLockOn : MonoBehaviour
         }
     }
 
-    private void OnDestroy()
+    private void OnDisable()
     {
-        if (playerMovement != null && playerMovement.InputActions != null)
+        if (inputReader != null)
         {
-            playerMovement.InputActions.Player.LockOn.performed -= OnLockOnInput;
+            inputReader.OnLockOnPressed -= HandleLockOnPressed;
+            inputReader.OnLockTargetSwitch -= HandleTargetSwitchCommand;
         }
 
+        if (IsLockedOn)
+        {
+            UnlockTarget();
+        }
+    }
+
+    private void OnDestroy()
+    {
         if (lockOnFollowAnchor != null) Destroy(lockOnFollowAnchor.gameObject);
         if (lockOnLookAtAnchor != null) Destroy(lockOnLookAtAnchor.gameObject);
         if (autoCreatedReticleCanvas != null) Destroy(autoCreatedReticleCanvas);
@@ -249,8 +429,7 @@ public class PlayerLockOn : MonoBehaviour
     private void Update()
     {
         if (Time.timeScale <= 0.01f) return;
-        if (BattleHUD.Instance != null && BattleHUD.Instance.IsSettingsOpen) return;
-        if (VNManager.Instance != null && VNManager.Instance.IsPlayingVN) return;
+        if (!CursorFocusService.IsGameplayInputAllowed) return;
 
         if (playerHealth != null && playerHealth.IsDead)
         {
@@ -260,12 +439,6 @@ public class PlayerLockOn : MonoBehaviour
 
         if (switchTimer > 0f)
             switchTimer -= Time.deltaTime;
-
-        // Keyboard fallback: [Q] (Middle Click, [Tab], and Gamepad R3 are bound via InputSystem_Actions; [E] is Active Skill).
-        if (Keyboard.current != null && Keyboard.current.qKey.wasPressedThisFrame)
-        {
-            ToggleLockOn();
-        }
 
         if (IsLockedOn)
         {
@@ -278,39 +451,53 @@ public class PlayerLockOn : MonoBehaviour
             UpdateLockOnAnchors(Time.deltaTime);
             RotatePlayerTowardsTarget();
             UpdateCameraFacingFallback();
-            HandleTargetSwitching();
+            CheckMouseScrollTargetSwitch();
         }
     }
 
     private void LateUpdate()
     {
         if (!IsLockedOn) return;
-        if (BattleHUD.Instance != null && BattleHUD.Instance.IsSettingsOpen) return;
+        if (!CursorFocusService.IsGameplayInputAllowed)
+        {
+            if (lockOnUIMarker != null && lockOnUIMarker.gameObject.activeSelf)
+                lockOnUIMarker.gameObject.SetActive(false);
+            return;
+        }
 
-        // Update UI marker in LateUpdate AFTER CinemachineBrain moves mainCamera -> zero 1-frame jitter!
+        // Runs at ExecutionOrder(200) AFTER CinemachineBrain moves MainCamera -> zero 1-frame jitter!
         UpdateUIMarkerPositionAndPulse();
     }
 
-    private void OnLockOnInput(InputAction.CallbackContext context)
+    private void HandleLockOnPressed()
     {
         if (Time.timeScale <= 0.01f) return;
-        if (BattleHUD.Instance != null && BattleHUD.Instance.IsSettingsOpen) return;
-        if (VNManager.Instance != null && VNManager.Instance.IsPlayingVN) return;
+        if (!CursorFocusService.IsGameplayInputAllowed) return;
         if (playerHealth != null && playerHealth.IsDead) return;
 
         ToggleLockOn();
     }
 
+    private void HandleTargetSwitchCommand(int switchDir)
+    {
+        if (!IsLockedOn || switchDir == 0) return;
+        TrySwitchTarget(switchDir);
+    }
+
+    private void CheckMouseScrollTargetSwitch()
+    {
+        if (switchTimer > 0f || inputReader == null) return;
+        float scroll = inputReader.MouseScrollDeltaY;
+        if (scroll > 0.1f) TrySwitchTarget(1);
+        else if (scroll < -0.1f) TrySwitchTarget(-1);
+    }
+
     public void ToggleLockOn()
     {
         if (IsLockedOn)
-        {
             UnlockTarget();
-        }
         else
-        {
             FindAndLockBestTarget();
-        }
     }
 
     public void FindAndLockBestTarget()
@@ -323,7 +510,7 @@ public class PlayerLockOn : MonoBehaviour
             return;
         }
 
-        detectedTargets.Sort(CompareTargetPriority);
+        detectedTargets.Sort(cachedPriorityComparison);
         LockOnto(detectedTargets[0], snapAnchorsFromCamera: true);
     }
 
@@ -337,14 +524,11 @@ public class PlayerLockOn : MonoBehaviour
         if (enemy == null) return float.MaxValue;
 
         float distToPlayer = Vector3.Distance(transform.position, enemy.position);
-
-        // Close-range 360 swarm priority
         if (distToPlayer <= closeThreatRadius)
         {
             return distToPlayer;
         }
 
-        // Viewport center + distance score
         if (mainCamera != null)
         {
             Vector3 viewportPos = mainCamera.WorldToViewportPoint(GetTargetChestPosition(enemy));
@@ -373,19 +557,17 @@ public class PlayerLockOn : MonoBehaviour
             Collider col = overlapBuffer[i];
             if (col == null || col.transform.root == transform.root) continue;
 
-            IDamageable dmg = col.GetComponentInParent<IDamageable>() ?? col.GetComponent<IDamageable>();
-            if (dmg == null || dmg.IsDead)
-                continue;
+            IDamageable dmg = col.GetComponentInParent<IDamageable>();
+            if (dmg == null) dmg = col.GetComponent<IDamageable>();
+            if (dmg == null || dmg.IsDead) continue;
 
             Transform enemy = (dmg is MonoBehaviour mb) ? mb.transform : col.transform.root;
-            if (detectedTargets.Contains(enemy))
-                continue;
+            if (detectedTargets.Contains(enemy)) continue;
 
             float distToPlayer = Vector3.Distance(transform.position, enemy.position);
             Vector3 targetCenter = GetTargetChestPosition(enemy);
 
             bool isEligible = false;
-
             if (distToPlayer <= closeThreatRadius)
             {
                 isEligible = true;
@@ -432,11 +614,13 @@ public class PlayerLockOn : MonoBehaviour
             Collider hitCol = losHitBuffer[i].collider;
             if (hitCol == null) continue;
 
-            Transform hitRoot = hitCol.transform.root;
-            if (hitRoot == transform.root || hitRoot == enemyRoot.root)
+            Transform hitTrans = hitCol.transform;
+            if (hitTrans == transform || hitTrans.IsChildOf(transform) ||
+                hitTrans == enemyRoot || hitTrans.IsChildOf(enemyRoot))
+            {
                 continue;
+            }
 
-            // Blocked by an actual solid world obstacle
             return false;
         }
 
@@ -455,7 +639,8 @@ public class PlayerLockOn : MonoBehaviour
         EnsureReticleMarker();
 
         currentTarget = target;
-        currentTargetDamageable = target.GetComponentInParent<IDamageable>() ?? target.GetComponent<IDamageable>();
+        currentTargetDamageable = target.GetComponentInParent<IDamageable>();
+        if (currentTargetDamageable == null) currentTargetDamageable = target.GetComponent<IDamageable>();
 
         Vector3 playerChest = transform.position + Vector3.up * followAnchorHeight;
         Vector3 desiredLookAt = ComputeWeightedLookAtPosition(playerChest, currentTarget);
@@ -464,7 +649,6 @@ public class PlayerLockOn : MonoBehaviour
         {
             lockOnFollowAnchor.position = playerChest;
 
-            // Initialize follow yaw from current camera forward so CM_LockOn blends smoothly with zero pop
             Vector3 startForward = mainCamera != null ? mainCamera.transform.forward : (currentTarget.position - transform.position);
             startForward.y = 0f;
             if (startForward.sqrMagnitude < 0.001f) startForward = transform.forward;
@@ -555,7 +739,6 @@ public class PlayerLockOn : MonoBehaviour
         Vector3 playerChest = transform.position + Vector3.up * followAnchorHeight;
         lockOnFollowAnchor.position = playerChest;
 
-        // Softly orbit behind the Player -> Enemy combat axis (wide ZZZ action feel, never whips during dodge)
         Vector3 toEnemyFlat = currentTarget.position - transform.position;
         toEnemyFlat.y = 0f;
         if (toEnemyFlat.sqrMagnitude > 0.04f)
@@ -607,8 +790,7 @@ public class PlayerLockOn : MonoBehaviour
 
         if (detectedTargets.Count > 0)
         {
-            detectedTargets.Sort(CompareTargetPriority);
-            // Smooth glide onto the next enemy (do not hard-snap anchors!)
+            detectedTargets.Sort(cachedPriorityComparison);
             LockOnto(detectedTargets[0], snapAnchorsFromCamera: false);
         }
         else
@@ -621,6 +803,13 @@ public class PlayerLockOn : MonoBehaviour
     {
         if (lockOnUIMarker == null || currentTarget == null || mainCamera == null) return;
 
+        if (!CursorFocusService.IsGameplayInputAllowed || SuppressReticleForRecording)
+        {
+            if (lockOnUIMarker.gameObject.activeSelf)
+                lockOnUIMarker.gameObject.SetActive(false);
+            return;
+        }
+
         Vector3 targetWorldPos = GetTargetChestPosition(currentTarget);
         Vector3 screenPos = mainCamera.WorldToScreenPoint(targetWorldPos);
 
@@ -629,9 +818,23 @@ public class PlayerLockOn : MonoBehaviour
             if (!lockOnUIMarker.gameObject.activeSelf)
                 lockOnUIMarker.gameObject.SetActive(true);
 
-            lockOnUIMarker.position = screenPos;
+            // Works across ScreenSpaceOverlay AND ScreenSpaceCamera canvases on any resolution / ultrawide monitor
+            if (reticleParentCanvas != null && reticleParentCanvas.renderMode != RenderMode.ScreenSpaceOverlay && reticleParentRect != null)
+            {
+                if (RectTransformUtility.ScreenPointToLocalPointInRectangle(
+                        reticleParentRect,
+                        new Vector2(screenPos.x, screenPos.y),
+                        reticleParentCanvas.worldCamera,
+                        out Vector2 localPoint))
+                {
+                    lockOnUIMarker.localPosition = new Vector3(localPoint.x, localPoint.y, 0f);
+                }
+            }
+            else
+            {
+                lockOnUIMarker.position = screenPos;
+            }
 
-            // Zero-GC pulsing scale using Mathf.Sin on localScale
             float pulseT = 0.5f + 0.5f * Mathf.Sin(Time.unscaledTime * reticlePulseSpeed);
             float scale = Mathf.Lerp(reticleMinScale, reticleMaxScale, pulseT);
             lockOnUIMarker.localScale = new Vector3(scale, scale, 1f);
@@ -644,8 +847,8 @@ public class PlayerLockOn : MonoBehaviour
 
     private void RotatePlayerTowardsTarget()
     {
-        // Do not pull player facing off-axis while executing a Dodge roll
-        if (playerMovement != null && playerMovement.IsDodging) return;
+        // Yield rotation to PlayerMovement while dodging or actively moving (eliminates double rotation fight)
+        if (playerMovement != null && (playerMovement.IsDodging || playerMovement.IsMoving)) return;
 
         Vector3 direction = currentTarget.position - transform.position;
         direction.y = 0f;
@@ -653,7 +856,8 @@ public class PlayerLockOn : MonoBehaviour
         if (direction.sqrMagnitude > 0.001f)
         {
             Quaternion targetRot = Quaternion.LookRotation(direction);
-            transform.rotation = Quaternion.Slerp(transform.rotation, targetRot, playerRotateSmoothing * Time.deltaTime);
+            float t = 1f - Mathf.Exp(-playerRotateSmoothing * Time.deltaTime);
+            transform.rotation = Quaternion.Slerp(transform.rotation, targetRot, t);
         }
     }
 
@@ -665,35 +869,19 @@ public class PlayerLockOn : MonoBehaviour
         if (dir.sqrMagnitude > 0.001f)
         {
             Quaternion lookRot = Quaternion.LookRotation(dir);
-            mainCamera.transform.rotation = Quaternion.Slerp(mainCamera.transform.rotation, lookRot, cameraFacingSmoothing * Time.deltaTime);
+            float t = 1f - Mathf.Exp(-cameraFacingSmoothing * Time.deltaTime);
+            mainCamera.transform.rotation = Quaternion.Slerp(mainCamera.transform.rotation, lookRot, t);
         }
     }
 
-    private void HandleTargetSwitching()
+    private void TrySwitchTarget(int switchDir)
     {
-        if (switchTimer > 0f) return;
-
-        int switchDir = 0;
-
-        if (Mouse.current != null)
-        {
-            float scroll = Mouse.current.scroll.ReadValue().y;
-            if (scroll > 0.1f) switchDir = 1;
-            else if (scroll < -0.1f) switchDir = -1;
-        }
-
-        if (switchDir == 0 && Keyboard.current != null)
-        {
-            if (Keyboard.current.cKey.wasPressedThisFrame) switchDir = 1;
-            else if (Keyboard.current.zKey.wasPressedThisFrame) switchDir = -1;
-        }
-
-        if (switchDir == 0) return;
+        if (switchTimer > 0f || switchDir == 0) return;
 
         ScanCandidates();
         if (detectedTargets.Count <= 1) return;
 
-        detectedTargets.Sort(CompareTargetAngleClockwise);
+        detectedTargets.Sort(cachedAngleComparison);
 
         int currentIndex = detectedTargets.IndexOf(currentTarget);
         if (currentIndex == -1) currentIndex = 0;

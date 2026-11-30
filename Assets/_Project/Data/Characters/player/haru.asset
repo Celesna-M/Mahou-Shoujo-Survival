@@ -15,7 +15,8 @@ MonoBehaviour:
   characterID: CHAR_02
   characterDisplayName: HARU
   combatArchetype: 2
-  roleDescription: 
+  roleDescription: Arcane Caster | Long-range homing magic bolts & high-output laser
+    beam.
   characterPrefab: {fileID: 6583370036175810675, guid: 581511342c46ee04492bd0d9a7f73063, type: 3}
   animatorControllerOverride: {fileID: 0}
   modelLocalOffset: {x: 0, y: 0, z: 0}
@@ -41,6 +42,9 @@ MonoBehaviour:
   rangedBeamWidth: 0.85
   comboSkillPatterns: []
   activeSkillPattern: {fileID: 11400000, guid: a61b3cf39dd225743b4bcf64e657e413, type: 2}
+  meleeProfile: {fileID: 0}
+  defenseProfile: {fileID: 11400000, guid: d3a979d7884563d4d865baed29996367, type: 2}
+  meleeArchetypeModule: {fileID: 0}
   animVFXLibrary: {fileID: 11400000, guid: 0831a165fd836924ea7a879081e2eb2b, type: 2}
   useWhiteBlueLightningVFX: 0
   customMuzzleVFXPrefab: {fileID: 0}

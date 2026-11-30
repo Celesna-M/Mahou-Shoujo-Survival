@@ -42,11 +42,21 @@ public class PlayerStamina : MonoBehaviour
         }
     }
 
-    public bool HasEnoughStamina(float amount) => CurrentStamina >= amount;
+    public bool HasEnoughStamina(float amount) =>
+        ShowcaseSandboxController.IsSandboxInfiniteStaminaActive || CurrentStamina >= amount;
 
     public bool TryConsumeStamina(float amount)
     {
         if (amount <= 0f) return true;
+        if (ShowcaseSandboxController.IsSandboxInfiniteStaminaActive)
+        {
+            if (CurrentStamina < maxStamina)
+            {
+                CurrentStamina = maxStamina;
+                OnStaminaChanged?.Invoke(CurrentStamina, maxStamina);
+            }
+            return true;
+        }
         if (CurrentStamina >= amount)
         {
             CurrentStamina -= amount;
@@ -55,6 +65,13 @@ public class PlayerStamina : MonoBehaviour
             return true;
         }
         return false;
+    }
+
+    public void AddStamina(float amount)
+    {
+        if (amount <= 0f) return;
+        CurrentStamina = Mathf.Min(maxStamina, CurrentStamina + amount);
+        OnStaminaChanged?.Invoke(CurrentStamina, maxStamina);
     }
 
     public void RestoreFullStamina()

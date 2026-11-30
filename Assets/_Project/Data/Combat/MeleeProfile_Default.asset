@@ -1,0 +1,56 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 593b92c523e440b45a6acc3623cf2b58, type: 3}
+  m_Name: MeleeProfile_Default
+  m_EditorClassIdentifier: Assembly-CSharp::MeleeCombatProfile_SO
+  comboSteps:
+  - stepLabel: Hit 1 - Quick Opening
+    animSpeed: 1.2
+    damageMultiplier: 1
+    staggerMultiplier: 1
+    radiusMultiplier: 1
+    lungeDistance: 0.55
+    lungeDuration: 0.11
+    cameraShakeForce: 0.08
+    hitStopDuration: 0.04
+    grantsHyperArmor: 0
+    hyperArmorDamageReduction: 0
+    optionalStepPattern: {fileID: 0}
+  - stepLabel: Hit 2 - Follow-Up Hook
+    animSpeed: 1.24
+    damageMultiplier: 1.12
+    staggerMultiplier: 1.1
+    radiusMultiplier: 1.05
+    lungeDistance: 0.65
+    lungeDuration: 0.11
+    cameraShakeForce: 0.12
+    hitStopDuration: 0.045
+    grantsHyperArmor: 0
+    hyperArmorDamageReduction: 0
+    optionalStepPattern: {fileID: 0}
+  - stepLabel: Hit 3 - Heavy Finisher
+    animSpeed: 1.12
+    damageMultiplier: 1.45
+    staggerMultiplier: 1.55
+    radiusMultiplier: 1.25
+    lungeDistance: 0.85
+    lungeDuration: 0.13
+    cameraShakeForce: 0.42
+    hitStopDuration: 0.065
+    grantsHyperArmor: 0
+    hyperArmorDamageReduction: 0.25
+    optionalStepPattern: {fileID: 0}
+  maxMagnetRange: 5.5
+  minStopDistanceFromTarget: 1.35
+  comboResetTimeout: 1.25
+  baseSafetyWatchdog: 1.48
+  baseAttackRadius: 1.05
