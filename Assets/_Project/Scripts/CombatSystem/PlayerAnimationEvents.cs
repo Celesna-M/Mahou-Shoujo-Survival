@@ -16,6 +16,7 @@ public class PlayerAnimationEvents : MonoBehaviour
     [SerializeField] private List<string> closeHitboxEventNames = new List<string> { "end" };
 
     private PlayerCombat playerCombat;
+    private AnimVFXController animVfxController;
     private Animator animator;
 
     private void Reset()
@@ -41,45 +42,30 @@ public class PlayerAnimationEvents : MonoBehaviour
     private void FindCombatComponents()
     {
         if (playerCombat == null)
-            playerCombat = GetComponentInParent<PlayerCombat>() ?? GetComponent<PlayerCombat>() ?? GetComponentInChildren<PlayerCombat>();
+        {
+            playerCombat = GetComponentInParent<PlayerCombat>();
+            if (playerCombat == null) playerCombat = GetComponent<PlayerCombat>();
+            if (playerCombat == null) playerCombat = GetComponentInChildren<PlayerCombat>();
+        }
+
+        if (animVfxController == null)
+        {
+            animVfxController = GetComponentInParent<AnimVFXController>();
+            if (animVfxController == null) animVfxController = GetComponent<AnimVFXController>();
+            if (animVfxController == null) animVfxController = GetComponentInChildren<AnimVFXController>();
+        }
 
         if (animator == null)
-            animator = GetComponent<Animator>() ?? GetComponentInChildren<Animator>();
+        {
+            animator = GetComponent<Animator>();
+            if (animator == null) animator = GetComponentInChildren<Animator>();
+        }
     }
 
     private void BindCustomAnimationClipEvents()
     {
-        if (animator == null || animator.runtimeAnimatorController == null) return;
-
-        AnimationClip[] clips = animator.runtimeAnimatorController.animationClips;
-        if (clips == null) return;
-
-        foreach (var clip in clips)
-        {
-            if (clip == null) continue;
-            AnimationEvent[] events = clip.events;
-            if (events == null || events.Length == 0) continue;
-
-            bool modified = false;
-            for (int i = 0; i < events.Length; i++)
-            {
-                string fn = events[i].functionName;
-                if (string.IsNullOrEmpty(fn)) continue;
-
-                if (fn != "hit" && fn != "end" && fn != "shoot" && fn != "skill" && fn != "OnSkillImpact" &&
-                    (IsOpenEventName(fn) || IsCloseEventName(fn)))
-                {
-                    events[i].stringParameter = fn;
-                    events[i].functionName = nameof(OnCustomPlayerAnimEvent);
-                    modified = true;
-                }
-            }
-
-            if (modified)
-            {
-                clip.events = events;
-            }
-        }
+        // Intentionally no-op: mutating shared AnimationClip.events at runtime corrupts assets in Editor.
+        // All standard events ("hit", "end", "shoot", "skill", "OnSkillImpact", "PlayVFX", "PlaySFX") route directly.
     }
 
     public bool IsOpenEventName(string eventName)
@@ -146,6 +132,64 @@ public class PlayerAnimationEvents : MonoBehaviour
     {
         if (playerCombat == null) FindCombatComponents();
         playerCombat?.TriggerSkillImpactFromAnim();
+    }
+
+    // =========================================================================
+    // POOLED VFX ANIMATION EVENTS (Key / Direct Prefab / Full AnimationEvent)
+    // =========================================================================
+
+    /// <summary>Spawns a pooled VFX mapped to 'key' in CharacterData_SO's AnimVFXLibrary_SO or local overrides.</summary>
+    public void PlayVFX(string key)
+    {
+        if (animVfxController == null) FindCombatComponents();
+        animVfxController?.PlayByKey(key);
+    }
+
+    /// <summary>Spawns a direct VFX Prefab dragged into the Animation Event's Object parameter.</summary>
+    public void PlayVFXPrefab(UnityEngine.Object prefabObj)
+    {
+        if (prefabObj is GameObject prefabGo)
+        {
+            if (animVfxController == null) FindCombatComponents();
+            animVfxController?.PlayDirectPrefab(prefabGo);
+        }
+    }
+
+    /// <summary>Full multi-parameter VFX event (String=Key/CustomAnchor, Object=Prefab, Int=VFXSpawnAnchor, Float=Scale).</summary>
+    public void PlayVFXEvent(AnimationEvent evt)
+    {
+        if (animVfxController == null) FindCombatComponents();
+        animVfxController?.PlayFromAnimationEvent(evt);
+    }
+
+    /// <summary>Stops an active looping/attached VFX by key and returns it to the pool.</summary>
+    public void StopVFX(string key)
+    {
+        if (animVfxController == null) FindCombatComponents();
+        animVfxController?.StopByKey(key);
+    }
+
+    /// <summary>Stops all active interruptible VFX on the player and returns them to the pool.</summary>
+    public void StopAllVFX()
+    {
+        if (animVfxController == null) FindCombatComponents();
+        animVfxController?.CancelInterruptibleVFX();
+    }
+
+    // =========================================================================
+    // POOLED SFX ANIMATION EVENTS
+    // =========================================================================
+
+    /// <summary>Plays a pooled SFX cue by key from DefaultAudioLibrary at the player's position.</summary>
+    public void PlaySFX(string key)
+    {
+        AudioManager.PlaySFX(key, transform.position);
+    }
+
+    /// <summary>Plays a randomized pooled footstep SFX at the player's position.</summary>
+    public void PlayFootstep()
+    {
+        AudioManager.PlaySFX(AudioKeys.Combat_Footstep, transform.position);
     }
 }
 

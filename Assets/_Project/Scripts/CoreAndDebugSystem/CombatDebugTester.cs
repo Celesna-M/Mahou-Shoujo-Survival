@@ -46,8 +46,8 @@ public class CombatDebugTester : MonoBehaviour
     [Header("=== MASTER HUB SWITCHES ===")]
     [Tooltip("Keep this Central Master Config alive across all 4 scenes (MainMenu, The lobby, StageMap, The Action)")]
     [SerializeField] private bool persistAcrossAllScenes = true;
-    [Tooltip("Enforce the Master Config values below onto Player, Enemies, Spawner, Lobby, and StageMap (excludes all Area & Collider settings)")]
-    [SerializeField] private bool enforceMasterConfig = true;
+    [Tooltip("Enforce the Master Config values below onto Player, Enemies, Spawner, Lobby, and StageMap. Disabled by default so CharacterData_SO, CombatSkillPattern_SO, and Enemy Prefabs are the true Single Source of Truth!")]
+    [SerializeField] private bool enforceMasterConfig = false;
     [Tooltip("If true, uses Global Player Base Stats below for all characters. If false, uses the per-character stats from Character Roster.")]
     [SerializeField] private bool useSingleGlobalPlayerBaseStats = false;
     [Tooltip("Show the top-left [TEST HUB] button and allow opening the in-game test menu with [~] or [F10]")]
@@ -70,9 +70,9 @@ public class CombatDebugTester : MonoBehaviour
     [SerializeField] private bool infiniteStamina = false;
     [SerializeField] private bool oneHitKillEnemies = false;
     [Range(20f, 2000f)]
-    [SerializeField] private float globalPlayerBaseMaxHp = 100f;
+    [SerializeField] private float globalPlayerBaseMaxHp = 110f;
     [Range(5f, 500f)]
-    [SerializeField] private float globalPlayerBaseAttack = 25f;
+    [SerializeField] private float globalPlayerBaseAttack = 24f;
     [Range(1.5f, 16f)]
     [SerializeField] private float globalPlayerMoveSpeed = 5.2f;
     [Range(0.01f, 0.3f)]
@@ -129,7 +129,7 @@ public class CombatDebugTester : MonoBehaviour
     [SerializeField] private bool freezeAllEnemiesAI = false;
 
     [Range(10f, 2000f)]
-    [SerializeField] private float normalEnemyMaxHealth = 100f;
+    [SerializeField] private float normalEnemyMaxHealth = 95f;
     [Range(0.5f, 12f)]
     [SerializeField] private float normalEnemyMoveSpeed = 3.5f;
     [Range(1f, 30f)]
@@ -137,7 +137,7 @@ public class CombatDebugTester : MonoBehaviour
     [Range(0.8f, 5.0f)]
     [SerializeField] private float normalEnemyAttackRange = 1.9f;
     [Range(1f, 300f)]
-    [SerializeField] private float normalEnemyAttackDamage = 12f;
+    [SerializeField] private float normalEnemyAttackDamage = 14f;
     [Range(0.3f, 5.0f)]
     [SerializeField] private float normalEnemyAttackCooldown = 1.6f;
     [Range(0, 200)]
@@ -153,7 +153,7 @@ public class CombatDebugTester : MonoBehaviour
     [Header("5. Elite / Boss Enemy Master Config")]
     [SerializeField] private string eliteBossDisplayName = "RANK GUARDIAN (BOSS)";
     [Range(50f, 10000f)]
-    [SerializeField] private float eliteBossMaxHealth = 300f;
+    [SerializeField] private float eliteBossMaxHealth = 650f;
     [Range(0.5f, 12f)]
     [SerializeField] private float eliteBossMoveSpeed = 4.0f;
     [Range(1f, 30f)]
@@ -161,15 +161,15 @@ public class CombatDebugTester : MonoBehaviour
     [Range(1.0f, 6.0f)]
     [SerializeField] private float eliteBossAttackRange = 2.2f;
     [Range(1f, 500f)]
-    [SerializeField] private float eliteBossAttackDamage = 20f;
+    [SerializeField] private float eliteBossAttackDamage = 24f;
     [Range(0.3f, 5.0f)]
     [SerializeField] private float eliteBossAttackCooldown = 1.8f;
     [Range(20f, 1000f)]
-    [SerializeField] private float eliteBossMaxStagger = 100f;
+    [SerializeField] private float eliteBossMaxStagger = 240f;
     [Range(0.2f, 5.0f)]
-    [SerializeField] private float eliteBossStaggerDamageMultiplier = 1.15f;
+    [SerializeField] private float eliteBossStaggerDamageMultiplier = 1.0f;
     [Range(1.0f, 15.0f)]
-    [SerializeField] private float eliteBossStunDuration = 5.0f;
+    [SerializeField] private float eliteBossStunDuration = 4.5f;
     [Range(0, 500)]
     [SerializeField] private int eliteBossStarDustReward = 50;
     [Range(0f, 100f)]
@@ -238,7 +238,7 @@ public class CombatDebugTester : MonoBehaviour
     [Range(1, 20)]
     [SerializeField] private int baseAttackCoreCost = 1;
     [Range(1f, 100f)]
-    [SerializeField] private float bonusAttackPerUpgrade = 5f;
+    [SerializeField] private float bonusAttackPerUpgrade = 4f;
 
     [Tooltip("First-Clear Milestone Rewards")]
     [Range(10, 1000)]
@@ -260,6 +260,12 @@ public class CombatDebugTester : MonoBehaviour
     private readonly HashSet<EnemyController> configuredEnemies = new HashSet<EnemyController>();
     private const BindingFlags AllInstanceFlags = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
 
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+    private static void ResetStatics()
+    {
+        Instance = null;
+    }
+
     private void Reset()
     {
         EnsureDefaultMasterLists();
@@ -267,6 +273,10 @@ public class CombatDebugTester : MonoBehaviour
 
     private void Awake()
     {
+#if !UNITY_EDITOR && !DEVELOPMENT_BUILD
+        Destroy(gameObject);
+        return;
+#else
         if (Instance != null && Instance != this)
         {
             Destroy(gameObject);
@@ -276,6 +286,7 @@ public class CombatDebugTester : MonoBehaviour
         Instance = this;
         if (persistAcrossAllScenes)
         {
+            if (transform.parent != null) transform.SetParent(null, false);
             DontDestroyOnLoad(gameObject);
         }
 
@@ -286,6 +297,7 @@ public class CombatDebugTester : MonoBehaviour
         {
             EnforceMasterConfigOnCurrentScene(true);
         }
+#endif
     }
 
     private void OnDestroy()
@@ -293,6 +305,8 @@ public class CombatDebugTester : MonoBehaviour
         if (Instance == this)
         {
             SceneManager.sceneLoaded -= OnSceneLoaded;
+            CursorFocusService.SetDebugOverlayState(false);
+            EnemyController.GlobalFreezeAI = false;
             Instance = null;
         }
     }
@@ -300,6 +314,11 @@ public class CombatDebugTester : MonoBehaviour
     private void OnSceneLoaded(Scene scene, LoadSceneMode mode)
     {
         configuredEnemies.Clear();
+        if (showOnScreenMenu)
+        {
+            showOnScreenMenu = false;
+            CursorFocusService.SetDebugOverlayState(false);
+        }
         if (enforceMasterConfig)
         {
             EnforceMasterConfigOnCurrentScene(true);
@@ -316,6 +335,7 @@ public class CombatDebugTester : MonoBehaviour
 
     private void Update()
     {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
         HandleHotkeys();
         EnforceContinuousCheats();
 
@@ -323,6 +343,7 @@ public class CombatDebugTester : MonoBehaviour
         {
             EnforceMasterConfigOnNewEnemies();
         }
+#endif
     }
 
     private void OnValidate()
@@ -337,6 +358,7 @@ public class CombatDebugTester : MonoBehaviour
 
     private void HandleHotkeys()
     {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
         if (!enableInGameTestMenu) return;
 #if ENABLE_INPUT_SYSTEM
         if (Keyboard.current == null) return;
@@ -344,11 +366,7 @@ public class CombatDebugTester : MonoBehaviour
         if (Keyboard.current.backquoteKey.wasPressedThisFrame || Keyboard.current.f10Key.wasPressedThisFrame)
         {
             showOnScreenMenu = !showOnScreenMenu;
-            if (showOnScreenMenu)
-            {
-                Cursor.lockState = CursorLockMode.None;
-                Cursor.visible = true;
-            }
+            CursorFocusService.SetDebugOverlayState(showOnScreenMenu);
         }
 
         if (Keyboard.current.f1Key.wasPressedThisFrame) SpawnEnemy(gruntPrefab, false);
@@ -357,32 +375,47 @@ public class CombatDebugTester : MonoBehaviour
         if (Keyboard.current.f4Key.wasPressedThisFrame) KillAllEnemies();
         if (Keyboard.current.f5Key.wasPressedThisFrame) FullHealPlayer();
 #endif
+#endif
     }
+
+    private bool lastAppliedGodMode;
+    private bool lastAppliedFreezeAI;
 
     private void EnforceContinuousCheats()
     {
-        if (showOnScreenMenu)
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+        // Zero per-frame FindAnyObjectByType overhead when all debug cheats are OFF!
+        if (!godModeInvincible && !infiniteStamina && !infinitePlayEnergy && !freezeAllEnemiesAI && !lastAppliedGodMode && !lastAppliedFreezeAI)
         {
-            Cursor.lockState = CursorLockMode.None;
-            Cursor.visible = true;
+            return;
         }
 
-        var movement = FindAnyObjectByType<PlayerMovement>();
-        if (movement != null)
+        if (godModeInvincible || lastAppliedGodMode)
         {
-            movement.SetExternalInvincible(godModeInvincible);
+            var movement = FindAnyObjectByType<PlayerMovement>();
+            if (movement != null)
+            {
+                movement.SetExternalInvincible(godModeInvincible);
+            }
+            lastAppliedGodMode = godModeInvincible;
         }
 
-        var health = FindAnyObjectByType<PlayerHealth>();
-        if (godModeInvincible && health != null && !health.IsDead && health.CurrentHealth < health.MaxHealth)
+        if (godModeInvincible)
         {
-            health.HealPercentage(100f);
+            var health = FindAnyObjectByType<PlayerHealth>();
+            if (health != null && !health.IsDead && health.CurrentHealth < health.MaxHealth)
+            {
+                health.HealPercentage(100f);
+            }
         }
 
-        var stamina = FindAnyObjectByType<PlayerStamina>();
-        if (infiniteStamina && stamina != null)
+        if (infiniteStamina)
         {
-            stamina.RestoreFullStamina();
+            var stamina = FindAnyObjectByType<PlayerStamina>();
+            if (stamina != null)
+            {
+                stamina.RestoreFullStamina();
+            }
         }
 
         if (infinitePlayEnergy && GameProgressionManager.Instance != null)
@@ -393,7 +426,12 @@ public class CombatDebugTester : MonoBehaviour
             }
         }
 
-        EnemyController.GlobalFreezeAI = freezeAllEnemiesAI;
+        if (freezeAllEnemiesAI || lastAppliedFreezeAI)
+        {
+            EnemyController.GlobalFreezeAI = freezeAllEnemiesAI;
+            lastAppliedFreezeAI = freezeAllEnemiesAI;
+        }
+#endif
     }
 
     private void EnsureDefaultMasterLists()
@@ -407,29 +445,29 @@ public class CombatDebugTester : MonoBehaviour
                     characterId = "CHAR_01",
                     characterName = "01 : HIKARI - BRAWLER STRIKER",
                     characterRoleAndLore = "Balanced Striker | High mobility and fast melee combos.",
-                    baseMaxHealth = 100f,
-                    baseAttackDamage = 25f,
-                    baseMoveSpeed = 5.2f,
+                    baseMaxHealth = 110f,
+                    baseAttackDamage = 24f,
+                    baseMoveSpeed = 5.3f,
                     themeColor = new Color(0.92f, 0.28f, 0.58f, 1f)
                 },
                 new MasterCharacterConfig
                 {
                     characterId = "CHAR_02",
                     characterName = "02 : AKANE - CRIMSON BREAKER",
-                    characterRoleAndLore = "Heavy Breaker | Crushes enemy stagger gauges with heavy blows.",
-                    baseMaxHealth = 90f,
-                    baseAttackDamage = 34f,
-                    baseMoveSpeed = 5.0f,
+                    characterRoleAndLore = "Heavy Breaker | Tanky bruiser that crushes enemy stagger gauges.",
+                    baseMaxHealth = 140f,
+                    baseAttackDamage = 30f,
+                    baseMoveSpeed = 4.8f,
                     themeColor = new Color(0.90f, 0.24f, 0.28f, 1f)
                 },
                 new MasterCharacterConfig
                 {
                     characterId = "CHAR_03",
-                    characterName = "03 : SHIRO - AEGIS GUARDIAN",
-                    characterRoleAndLore = "Aegis Tank | High base health built for surviving relentless swarms.",
-                    baseMaxHealth = 140f,
-                    baseAttackDamage = 22f,
-                    baseMoveSpeed = 4.7f,
+                    characterName = "03 : SHIRO - ARCANE CASTER",
+                    characterRoleAndLore = "Ranged Caster | Glass-cannon mage with homing shots & hyper-beam skill.",
+                    baseMaxHealth = 95f,
+                    baseAttackDamage = 20f,
+                    baseMoveSpeed = 5.1f,
                     themeColor = new Color(0.28f, 0.52f, 0.92f, 1f)
                 }
             };
@@ -587,7 +625,6 @@ public class CombatDebugTester : MonoBehaviour
                     nodes[i].stageDescription = masterStages[i].stageDescription;
                     nodes[i].normalEnemyCount = masterStages[i].normalEnemyCount;
                     nodes[i].eliteBossCount = masterStages[i].eliteBossCount;
-                    nodes[i].energyCost = masterStages[i].energyCost;
                 }
             }
             stageMap.SendMessage("RefreshHeaderStatus", SendMessageOptions.DontRequireReceiver);
@@ -632,10 +669,6 @@ public class CombatDebugTester : MonoBehaviour
             SetField(movement, "iFrameDuration", iFrameDuration);
             SetField(movement, "dodgeStaminaCost", effectiveDodgeCost);
             SetField(movement, "dodgeCooldown", dodgeCooldown);
-            SetField(movement, "enableCameraAntiClip", enableCameraAntiClip);
-            SetField(movement, "cameraPivotHeight", cameraPivotHeight);
-            SetField(movement, "cameraCollisionRadius", cameraCollisionRadius);
-            SetField(movement, "minCameraDistance", minCameraDistance);
             movement.SetExternalInvincible(godModeInvincible);
         }
 
@@ -708,7 +741,7 @@ public class CombatDebugTester : MonoBehaviour
 
     private void EnforceMasterConfigOnNewEnemies()
     {
-        EnemyController[] enemies = FindObjectsByType<EnemyController>(FindObjectsSortMode.None);
+        EnemyController[] enemies = FindObjectsByType<EnemyController>();
         for (int i = 0; i < enemies.Length; i++)
         {
             EnemyController ec = enemies[i];
@@ -724,7 +757,7 @@ public class CombatDebugTester : MonoBehaviour
 
     private void ForceRefreshAllLivingEnemies()
     {
-        EnemyController[] enemies = FindObjectsByType<EnemyController>(FindObjectsSortMode.None);
+        EnemyController[] enemies = FindObjectsByType<EnemyController>();
         for (int i = 0; i < enemies.Length; i++)
         {
             EnemyController ec = enemies[i];
@@ -782,6 +815,12 @@ public class CombatDebugTester : MonoBehaviour
                 SetField(ec, "currentHealth", normalEnemyMaxHealth);
             }
         }
+
+        // Preserve Stage Rank Scaling even when debug Master Config override is manually enabled
+        if (resetFullHpAndStagger && GameProgressionManager.Instance != null && GameProgressionManager.Instance.SelectedStageIndex > 0)
+        {
+            ec.ApplyStageRankScaling(GameProgressionManager.Instance.SelectedStageIndex);
+        }
     }
 
     // =========================================================================
@@ -796,9 +835,15 @@ public class CombatDebugTester : MonoBehaviour
         var spawner = FindAnyObjectByType<WaveSpawner>();
         if (prefab == null && spawner != null)
         {
-            prefab = asEliteBoss
-                ? (GetField<GameObject>(spawner, "elitePrefab") ?? GetField<GameObject>(spawner, "NormalPrefab"))
-                : GetField<GameObject>(spawner, "NormalPrefab");
+            if (asEliteBoss)
+            {
+                prefab = GetField<GameObject>(spawner, "elitePrefab");
+                if (prefab == null) prefab = GetField<GameObject>(spawner, "NormalPrefab");
+            }
+            else
+            {
+                prefab = GetField<GameObject>(spawner, "NormalPrefab");
+            }
         }
         if (prefab == null) return;
 
@@ -823,7 +868,7 @@ public class CombatDebugTester : MonoBehaviour
         var movement = FindAnyObjectByType<PlayerMovement>();
         if (movement == null) return;
 
-        EnemyController[] enemies = FindObjectsByType<EnemyController>(FindObjectsSortMode.None);
+        EnemyController[] enemies = FindObjectsByType<EnemyController>();
         EnemyController nearest = null;
         float minDist = Mathf.Infinity;
 
@@ -848,7 +893,7 @@ public class CombatDebugTester : MonoBehaviour
 
     public void KillAllEnemies()
     {
-        EnemyController[] enemies = FindObjectsByType<EnemyController>(FindObjectsSortMode.None);
+        EnemyController[] enemies = FindObjectsByType<EnemyController>();
         foreach (var enemy in enemies)
         {
             if (enemy != null && !enemy.IsDead)
@@ -871,12 +916,14 @@ public class CombatDebugTester : MonoBehaviour
 
     private void OnGUI()
     {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
         if (!enableInGameTestMenu) return;
 
         GUI.backgroundColor = showOnScreenMenu ? new Color(0.2f, 0.9f, 0.5f) : new Color(0.15f, 0.15f, 0.22f, 0.9f);
         if (GUI.Button(new Rect(14, 12, 235, 30), showOnScreenMenu ? "[-] CLOSE MASTER HUB [~ / F10]" : "[+] OPEN MASTER HUB [~ / F10]"))
         {
             showOnScreenMenu = !showOnScreenMenu;
+            CursorFocusService.SetDebugOverlayState(showOnScreenMenu);
         }
         GUI.backgroundColor = Color.white;
 
@@ -916,6 +963,7 @@ public class CombatDebugTester : MonoBehaviour
 
         GUILayout.EndScrollView();
         GUILayout.EndArea();
+#endif
     }
 
     private void DrawTabButton(TestHubTab tab, string label)
@@ -949,7 +997,10 @@ public class CombatDebugTester : MonoBehaviour
         baseDodgeStaminaCost = DrawSliderRow("Base Dodge Cost", baseDodgeStaminaCost, 0f, 50f, "F0");
         baseStaminaRegenRate = DrawSliderRow("Base Stam Regen /s", baseStaminaRegenRate, 5f, 100f, "F0");
 
-        EnforceMasterConfigOnPlayer(false);
+        if (enforceMasterConfig && GUI.changed)
+        {
+            EnforceMasterConfigOnPlayer(false);
+        }
     }
 
     private void DrawEnemyTab()
@@ -986,8 +1037,11 @@ public class CombatDebugTester : MonoBehaviour
         trickleSpawnInterval = DrawSliderRow("Spawn Interval (s)", trickleSpawnInterval, 0.3f, 8.0f, "F1");
         maxConcurrentEnemies = Mathf.RoundToInt(DrawSliderRow("Max Active Enemies", maxConcurrentEnemies, 1f, 25f, "F0"));
 
-        EnforceMasterConfigOnWaveSpawner();
-        ForceRefreshAllLivingEnemies();
+        if (enforceMasterConfig && GUI.changed)
+        {
+            EnforceMasterConfigOnWaveSpawner();
+            ForceRefreshAllLivingEnemies();
+        }
     }
 
     private void DrawProgressionAndHubTab()
@@ -1082,11 +1136,14 @@ public class CombatDebugTester : MonoBehaviour
         GUILayout.Label("<b>[INSTANT SCENE SWITCHER]</b>");
         GUILayout.BeginHorizontal();
         if (GUILayout.Button("1. MainMenu")) { Time.timeScale = 1f; SceneManager.LoadScene("MainMenu"); }
-        if (GUILayout.Button("2. The lobby")) { Time.timeScale = 1f; SceneManager.LoadScene("The lobby"); }
+        if (GUILayout.Button("2. The Lobby")) { Time.timeScale = 1f; SceneManager.LoadScene("The Lobby"); }
         GUILayout.EndHorizontal();
         GUILayout.BeginHorizontal();
         if (GUILayout.Button("3. StageMap")) { Time.timeScale = 1f; SceneManager.LoadScene("StageMap"); }
         if (GUILayout.Button("4. The Action")) { Time.timeScale = 1f; SceneManager.LoadScene("The Action"); }
+        GUILayout.EndHorizontal();
+        GUILayout.BeginHorizontal();
+        if (GUILayout.Button("5. Shibuya")) { Time.timeScale = 1f; SceneManager.LoadScene("Shibuya"); }
         GUILayout.EndHorizontal();
     }
 

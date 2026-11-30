@@ -1,0 +1,49 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 7614b9bc2b681284b957c97cebc14f86, type: 3}
+  m_Name: DefenseProfile_Default
+  m_EditorClassIdentifier: Assembly-CSharp::DefenseProfile_SO
+  enableGuardAndParry: 1
+  guardFrontalHalfAngle: 105
+  guardDamageReduction: 0.75
+  guardStaminaCostBase: 16
+  guardStaminaCostPerDamage: 0.35
+  guardMoveSpeedMultiplier: 0.42
+  guardBreakStaggerDuration: 0.55
+  perfectParryWindow: 0.22
+  perfectParryStaminaRefund: 18
+  perfectParryHitStopDuration: 0.075
+  perfectParryHitStopScale: 0.06
+  parryAttackerStaggerBurst: 35
+  parryAttackerRecoilDistance: 1.25
+  parryTapCooldown: 0.3
+  perfectDodgeWindow: 0.2
+  perfectDodgeCooldown: 0.75
+  perfectDodgeStaminaRefund: 22
+  perfectDodgeSlowMoDuration: 0.14
+  perfectDodgeSlowMoScale: 0.25
+  counterAttackWindow: 0.75
+  counterDamageMultiplier: 1.85
+  counterStaggerMultiplier: 2
+  counterHitRadius: 2.8
+  counterGapCloseDistance: 2.4
+  surroundedEnemyThreshold: 2
+  shockwaveRadius: 4.2
+  shockwaveKnockbackDistance: 2.8
+  shockwaveMobInterruptDuration: 1.1
+  shockwaveDamageMultiplier: 0.85
+  shockwaveBossStaggerDamage: 25
+  manualShockwaveStaminaCost: 28
+  manualShockwaveCooldown: 6.5
+  antiStunlockWindow: 2
+  antiStunlockHitThreshold: 2
+  antiStunlockEscapeIFrames: 0.9

@@ -59,6 +59,8 @@ public class MagicProjectile : MonoBehaviour
 
     // Pool & Lifecycle State
     private Transform homingTarget;
+    private Transform cachedHomingTargetRef;
+    private IDamageable cachedHomingTargetDamageable;
     private GameObject shooter;
     private Transform shooterTransform;
     private bool isEnemyProjectile;
@@ -67,10 +69,14 @@ public class MagicProjectile : MonoBehaviour
     private float shutdownTimer;
     private float lifeTimer;
     private Action<MagicProjectile> returnToPoolCallback;
-    private GameObject dynamicTrailChild;
+    private PooledVFXInstance dynamicTrailVfx;
 
     private SphereCollider cachedCollider;
     private LightningProjectileVisuals cachedVisuals;
+    private MeshRenderer[] cachedFallbackMeshRenderers;
+    private TrailRenderer[] cachedFallbackTrails;
+    private LineRenderer[] cachedFallbackLines;
+    private ParticleSystem[] cachedFallbackParticles;
     private readonly Collider[] splashBuffer = new Collider[24];
     private readonly HashSet<IDamageable> damagedTargets = new HashSet<IDamageable>();
     private CinemachineImpulseSource impulseSource;
@@ -79,6 +85,13 @@ public class MagicProjectile : MonoBehaviour
     {
         impulseSource = GetComponent<CinemachineImpulseSource>();
         cachedVisuals = GetComponent<LightningProjectileVisuals>();
+        if (cachedVisuals == null)
+        {
+            cachedFallbackMeshRenderers = GetComponentsInChildren<MeshRenderer>(true);
+            cachedFallbackTrails = GetComponentsInChildren<TrailRenderer>(true);
+            cachedFallbackLines = GetComponentsInChildren<LineRenderer>(true);
+            cachedFallbackParticles = GetComponentsInChildren<ParticleSystem>(true);
+        }
         if (TryGetComponent<SphereCollider>(out cachedCollider))
         {
             cachedCollider.isTrigger = true;
@@ -91,7 +104,41 @@ public class MagicProjectile : MonoBehaviour
         returnToPoolCallback = onReturn;
     }
 
-    // Standard Legacy Initialize (100% Backward Compatible)
+    private Vector3 prefabDefaultScale = Vector3.one;
+    private float prefabDefaultSpeed;
+    private float prefabDefaultAcceleration;
+    private float prefabDefaultLifeTime;
+    private float prefabDefaultCollisionRadius;
+    private float prefabDefaultHitStopDuration;
+    private float prefabDefaultShakeIntensity;
+    private bool hasCapturedPrefabDefaults;
+
+    private void CapturePrefabDefaultsIfNeeded()
+    {
+        if (hasCapturedPrefabDefaults) return;
+        hasCapturedPrefabDefaults = true;
+        prefabDefaultScale = transform.localScale;
+        prefabDefaultSpeed = speed;
+        prefabDefaultAcceleration = acceleration;
+        prefabDefaultLifeTime = lifeTime;
+        prefabDefaultCollisionRadius = collisionSphereRadius;
+        prefabDefaultHitStopDuration = hitStopDuration;
+        prefabDefaultShakeIntensity = shakeIntensity;
+    }
+
+    private void RestorePrefabDefaults()
+    {
+        CapturePrefabDefaultsIfNeeded();
+        transform.localScale = prefabDefaultScale;
+        speed = prefabDefaultSpeed;
+        acceleration = prefabDefaultAcceleration;
+        lifeTime = prefabDefaultLifeTime;
+        collisionSphereRadius = prefabDefaultCollisionRadius;
+        hitStopDuration = prefabDefaultHitStopDuration;
+        shakeIntensity = prefabDefaultShakeIntensity;
+    }
+
+    // Standard Legacy Initialize (100% Backward Compatible — resets any pooled pattern scale/field overrides!)
     public void Initialize(
         GameObject caster,
         Transform target,
@@ -104,6 +151,7 @@ public class MagicProjectile : MonoBehaviour
         Color? customThemeColor = null,
         bool firedByEnemy = false)
     {
+        RestorePrefabDefaults();
         activePattern = null;
         activePreset = CombatPatternPreset.HomingGuided;
         impactBehavior = ProjectileImpactBehavior.ExplodeOnHit;
@@ -125,6 +173,7 @@ public class MagicProjectile : MonoBehaviour
         int totalInVolley,
         int splitDepth = 0)
     {
+        CapturePrefabDefaultsIfNeeded();
         activePattern = pattern;
         activePreset = pattern.patternPreset;
         impactBehavior = pattern.impactBehavior;
@@ -332,7 +381,13 @@ public class MagicProjectile : MonoBehaviour
 
         if (usesHoming && homingTarget != null && homingTarget.gameObject.activeInHierarchy)
         {
-            if (!homingTarget.TryGetComponent<IDamageable>(out var dmg) || !dmg.IsDead)
+            if (cachedHomingTargetRef != homingTarget)
+            {
+                cachedHomingTargetRef = homingTarget;
+                cachedHomingTargetDamageable = homingTarget.GetComponent<IDamageable>();
+                if (cachedHomingTargetDamageable == null) cachedHomingTargetDamageable = homingTarget.GetComponentInParent<IDamageable>();
+            }
+            if (cachedHomingTargetDamageable == null || !cachedHomingTargetDamageable.IsDead)
             {
                 Vector3 aimPos = homingTarget.position + Vector3.up * 1.0f;
                 Vector3 dir = (aimPos - transform.position).normalized;
@@ -375,6 +430,39 @@ public class MagicProjectile : MonoBehaviour
         transform.position += moveStep;
     }
 
+    private static Vector3 SafeClosestPoint(Collider col, Vector3 point)
+    {
+        if (col == null) return point;
+        if (col is BoxCollider || col is SphereCollider || col is CapsuleCollider ||
+            (col is MeshCollider meshCol && meshCol.convex))
+        {
+            return col.ClosestPoint(point);
+        }
+        return col.bounds.ClosestPoint(point);
+    }
+
+    private void DealProjectileDamage(IDamageable target, float damage, Vector3 hitPoint, Vector3 originOverride)
+    {
+        if (target == null || target.IsDead) return;
+        AttackKind kind = isEnemyProjectile ? AttackKind.Projectile : AttackKind.Projectile;
+        DefenseFlags flags = isEnemyProjectile ? DefenseFlags.StandardMelee : DefenseFlags.None;
+        DamageInfo info = DamageInfo.CreateBasic(damage, hitPoint, shooter, 1f, kind, flags);
+        info.attackOrigin = originOverride;
+        Vector3 dir = hitPoint - originOverride;
+        dir.y = 0f;
+        if (dir.sqrMagnitude > 0.0001f) info.attackDirection = dir.normalized;
+        target.ReceiveDamage(in info);
+    }
+
+    private static IDamageable ResolveDamageable(Collider col, bool includeChildren = false)
+    {
+        if (col == null) return null;
+        IDamageable dmg = col.GetComponentInParent<IDamageable>();
+        if (dmg == null) dmg = col.GetComponent<IDamageable>();
+        if (dmg == null && includeChildren) dmg = col.GetComponentInChildren<IDamageable>();
+        return dmg;
+    }
+
     private void CheckOrbitContact()
     {
         int cnt = Physics.OverlapSphereNonAlloc(transform.position, collisionSphereRadius + 0.25f, splashBuffer, targetLayers);
@@ -382,11 +470,12 @@ public class MagicProjectile : MonoBehaviour
         {
             Collider col = splashBuffer[i];
             if (col == null || ShouldIgnoreCollider(col)) continue;
-            IDamageable dmg = col.GetComponentInParent<IDamageable>() ?? col.GetComponent<IDamageable>();
+            IDamageable dmg = ResolveDamageable(col);
             if (dmg != null && !dmg.IsDead && damagedTargets.Add(dmg))
             {
-                dmg.TakeDamage(directDamage, col.ClosestPoint(transform.position));
-                SpawnImpactAndSplashVFX(col.ClosestPoint(transform.position), Vector3.up, false);
+                Vector3 hitPt = SafeClosestPoint(col, transform.position);
+                DealProjectileDamage(dmg, directDamage, hitPt, transform.position);
+                SpawnImpactAndSplashVFX(hitPt, Vector3.up, false);
             }
         }
     }
@@ -396,7 +485,7 @@ public class MagicProjectile : MonoBehaviour
         if (hasImpacted || isShuttingDown || isStickyAttached || other == null) return;
         if (ShouldIgnoreCollider(other)) return;
 
-        Vector3 hitPoint = other.ClosestPoint(transform.position);
+        Vector3 hitPoint = SafeClosestPoint(other, transform.position);
         Vector3 hitNormal = (transform.position - hitPoint).sqrMagnitude > 0.0001f
             ? (transform.position - hitPoint).normalized
             : -transform.forward;
@@ -406,9 +495,7 @@ public class MagicProjectile : MonoBehaviour
 
     private void ProcessImpact(Vector3 hitPoint, Vector3 hitNormal, Collider hitCollider)
     {
-        IDamageable target = hitCollider != null
-            ? (hitCollider.GetComponentInParent<IDamageable>() ?? hitCollider.GetComponent<IDamageable>() ?? hitCollider.GetComponentInChildren<IDamageable>())
-            : null;
+        IDamageable target = ResolveDamageable(hitCollider, includeChildren: true);
 
         // 1. Wall Ricochet / Bounce
         if (impactBehavior == ProjectileImpactBehavior.WallRicochet && target == null && remainingPierceOrBounce > 0)
@@ -440,7 +527,7 @@ public class MagicProjectile : MonoBehaviour
         {
             if (!target.IsDead && damagedTargets.Add(target))
             {
-                target.TakeDamage(directDamage, hitPoint);
+                DealProjectileDamage(target, directDamage, hitPoint, hitPoint - transform.forward);
                 SpawnImpactAndSplashVFX(hitPoint, hitNormal, false);
                 remainingPierceOrBounce--;
                 if (remainingPierceOrBounce > 0)
@@ -461,7 +548,7 @@ public class MagicProjectile : MonoBehaviour
         {
             if (!target.IsDead && damagedTargets.Add(target))
             {
-                target.TakeDamage(directDamage, hitPoint);
+                DealProjectileDamage(target, directDamage, hitPoint, hitPoint - transform.forward);
                 SpawnImpactAndSplashVFX(hitPoint, hitNormal, false);
                 remainingPierceOrBounce--;
 
@@ -513,7 +600,7 @@ public class MagicProjectile : MonoBehaviour
         {
             Collider c = splashBuffer[i];
             if (c == null || IsSelfOrFriendlyCollider(c)) continue;
-            IDamageable dmg = c.GetComponentInParent<IDamageable>() ?? c.GetComponent<IDamageable>();
+            IDamageable dmg = ResolveDamageable(c);
             if (dmg == null || dmg.IsDead || damagedTargets.Contains(dmg)) continue;
 
             Transform t = (dmg is MonoBehaviour mb) ? mb.transform : c.transform;
@@ -540,13 +627,11 @@ public class MagicProjectile : MonoBehaviour
 
         if (directHitCollider != null)
         {
-            primaryTarget = directHitCollider.GetComponentInParent<IDamageable>()
-                         ?? directHitCollider.GetComponent<IDamageable>()
-                         ?? directHitCollider.GetComponentInChildren<IDamageable>();
+            primaryTarget = ResolveDamageable(directHitCollider, includeChildren: true);
 
             if (primaryTarget != null && !primaryTarget.IsDead && damagedTargets.Add(primaryTarget))
             {
-                primaryTarget.TakeDamage(directDamage, hitPoint);
+                DealProjectileDamage(primaryTarget, directDamage, hitPoint, hitPoint - transform.forward);
                 dealtAnyDamage = true;
             }
         }
@@ -562,10 +647,11 @@ public class MagicProjectile : MonoBehaviour
                 Collider col = splashBuffer[i];
                 if (col == null || IsSelfOrFriendlyCollider(col)) continue;
 
-                IDamageable splashTarget = col.GetComponentInParent<IDamageable>() ?? col.GetComponent<IDamageable>();
+                IDamageable splashTarget = ResolveDamageable(col);
                 if (splashTarget != null && splashTarget != primaryTarget && !splashTarget.IsDead && damagedTargets.Add(splashTarget))
                 {
-                    splashTarget.TakeDamage(splashDamage, col.ClosestPoint(hitPoint));
+                    Vector3 splashHitPt = SafeClosestPoint(col, hitPoint);
+                    DealProjectileDamage(splashTarget, splashDamage, splashHitPt, hitPoint);
                     hitSecondaryTarget = true;
                     dealtAnyDamage = true;
                 }
@@ -574,9 +660,9 @@ public class MagicProjectile : MonoBehaviour
 
         SpawnImpactAndSplashVFX(hitPoint, hitNormal, hitSecondaryTarget || splashRadius >= 2.5f);
 
-        if (dealtAnyDamage && !isEnemyProjectile && HitStopManager.Instance != null && hitStopDuration > 0f)
+        if (dealtAnyDamage && !isEnemyProjectile && hitStopDuration > 0f)
         {
-            HitStopManager.Instance.TriggerHitStop(hitStopDuration, 0.1f);
+            HitStopManager.Trigger(hitStopDuration, 0.1f);
         }
 
         if (impulseSource != null && shakeIntensity > 0.05f)
@@ -598,21 +684,33 @@ public class MagicProjectile : MonoBehaviour
         }
         else
         {
-            MeshRenderer[] meshRenderers = GetComponentsInChildren<MeshRenderer>(true);
-            for (int i = 0; i < meshRenderers.Length; i++) meshRenderers[i].enabled = false;
-
-            TrailRenderer[] trails = GetComponentsInChildren<TrailRenderer>(true);
-            for (int i = 0; i < trails.Length; i++)
+            if (cachedFallbackMeshRenderers != null)
             {
-                trails[i].emitting = false;
-                waitTime = Mathf.Max(waitTime, trails[i].time + 0.05f);
+                for (int i = 0; i < cachedFallbackMeshRenderers.Length; i++)
+                    if (cachedFallbackMeshRenderers[i] != null) cachedFallbackMeshRenderers[i].enabled = false;
             }
 
-            LineRenderer[] lines = GetComponentsInChildren<LineRenderer>(true);
-            for (int i = 0; i < lines.Length; i++) lines[i].enabled = false;
+            if (cachedFallbackTrails != null)
+            {
+                for (int i = 0; i < cachedFallbackTrails.Length; i++)
+                {
+                    if (cachedFallbackTrails[i] == null) continue;
+                    cachedFallbackTrails[i].emitting = false;
+                    waitTime = Mathf.Max(waitTime, cachedFallbackTrails[i].time + 0.05f);
+                }
+            }
 
-            ParticleSystem[] particles = GetComponentsInChildren<ParticleSystem>(true);
-            for (int i = 0; i < particles.Length; i++) particles[i].Stop(true, ParticleSystemStopBehavior.StopEmitting);
+            if (cachedFallbackLines != null)
+            {
+                for (int i = 0; i < cachedFallbackLines.Length; i++)
+                    if (cachedFallbackLines[i] != null) cachedFallbackLines[i].enabled = false;
+            }
+
+            if (cachedFallbackParticles != null)
+            {
+                for (int i = 0; i < cachedFallbackParticles.Length; i++)
+                    if (cachedFallbackParticles[i] != null) cachedFallbackParticles[i].Stop(false, ParticleSystemStopBehavior.StopEmitting);
+            }
         }
 
         shutdownTimer = Mathf.Max(0.15f, waitTime);
@@ -621,10 +719,10 @@ public class MagicProjectile : MonoBehaviour
     private void CompleteReturnToPool()
     {
         isShuttingDown = false;
-        if (dynamicTrailChild != null)
+        if (dynamicTrailVfx != null)
         {
-            Destroy(dynamicTrailChild);
-            dynamicTrailChild = null;
+            dynamicTrailVfx.ForceStopAndReturn();
+            dynamicTrailVfx = null;
         }
 
         if (returnToPoolCallback != null)
@@ -637,17 +735,49 @@ public class MagicProjectile : MonoBehaviour
         }
     }
 
+    private void OnDisable()
+    {
+        if (dynamicTrailVfx != null)
+        {
+            dynamicTrailVfx.ForceStopAndReturn();
+            dynamicTrailVfx = null;
+        }
+    }
+
     private void RestoreVisualRenderers()
     {
         if (cachedVisuals != null) return;
-        MeshRenderer[] meshRenderers = GetComponentsInChildren<MeshRenderer>(true);
-        for (int i = 0; i < meshRenderers.Length; i++) meshRenderers[i].enabled = true;
 
-        TrailRenderer[] trails = GetComponentsInChildren<TrailRenderer>(true);
-        for (int i = 0; i < trails.Length; i++)
+        if (cachedFallbackMeshRenderers != null)
         {
-            trails[i].Clear();
-            trails[i].emitting = true;
+            for (int i = 0; i < cachedFallbackMeshRenderers.Length; i++)
+                if (cachedFallbackMeshRenderers[i] != null) cachedFallbackMeshRenderers[i].enabled = true;
+        }
+
+        if (cachedFallbackTrails != null)
+        {
+            for (int i = 0; i < cachedFallbackTrails.Length; i++)
+            {
+                if (cachedFallbackTrails[i] == null) continue;
+                cachedFallbackTrails[i].Clear();
+                cachedFallbackTrails[i].emitting = true;
+            }
+        }
+
+        if (cachedFallbackLines != null)
+        {
+            for (int i = 0; i < cachedFallbackLines.Length; i++)
+                if (cachedFallbackLines[i] != null) cachedFallbackLines[i].enabled = true;
+        }
+
+        if (cachedFallbackParticles != null)
+        {
+            for (int i = 0; i < cachedFallbackParticles.Length; i++)
+            {
+                if (cachedFallbackParticles[i] == null) continue;
+                cachedFallbackParticles[i].Stop(false, ParticleSystemStopBehavior.StopEmittingAndClear);
+                cachedFallbackParticles[i].Play(false);
+            }
         }
     }
 
@@ -696,10 +826,25 @@ public class MagicProjectile : MonoBehaviour
 
         if (flightTrailVFXPrefab != null)
         {
-            if (dynamicTrailChild != null) Destroy(dynamicTrailChild);
-            dynamicTrailChild = Instantiate(flightTrailVFXPrefab, transform.position, transform.rotation, transform);
-            var psList = dynamicTrailChild.GetComponentsInChildren<ParticleSystem>(true);
-            for (int i = 0; i < psList.Length; i++) psList[i].Play(true);
+            if (dynamicTrailVfx != null)
+            {
+                dynamicTrailVfx.ForceStopAndReturn();
+                dynamicTrailVfx = null;
+            }
+            dynamicTrailVfx = UniversalVFXManager.SpawnPooledVFX(
+                flightTrailVFXPrefab,
+                transform.position,
+                transform.rotation,
+                1.0f,
+                VFXFollowMode.FollowActorRoot,
+                transform,
+                transform,
+                Vector3.zero,
+                Quaternion.identity,
+                false,
+                Mathf.Max(0.5f, lifeTime + trailDetachDelay + 0.5f),
+                "ProjectileTrail",
+                true);
             return;
         }
 

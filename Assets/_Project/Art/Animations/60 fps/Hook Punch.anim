@@ -25261,6 +25261,13 @@ AnimationClip:
     floatParameter: 0
     intParameter: 2
     messageOptions: 0
+  - time: 1.0913581
+    functionName: PlayVFX
+    data: Slash_2
+    objectReferenceParameter: {fileID: 0}
+    floatParameter: 0
+    intParameter: 0
+    messageOptions: 0
   - time: 1.2688732
     functionName: end
     data: 

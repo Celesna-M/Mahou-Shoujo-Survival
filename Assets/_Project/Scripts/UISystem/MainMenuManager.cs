@@ -1,7 +1,11 @@
 using TMPro;
 using UnityEngine;
+using UnityEngine.EventSystems;
 using UnityEngine.SceneManagement;
 using UnityEngine.UI;
+#if ENABLE_INPUT_SYSTEM
+using UnityEngine.InputSystem;
+#endif
 
 /// <summary>
 /// Scene 1: จัดการหน้าเมนูหลัก (Main Menu) — รุ่นประกอบ UI เอง (No Auto-Gen)
@@ -10,8 +14,8 @@ using UnityEngine.UI;
 public class MainMenuManager : MonoBehaviour
 {
     [Header("Scene Navigation")]
-    [Tooltip("ชื่อฉาก Lobby / Hub ที่จะโหลดเมื่อกดปุ่ม START")]
-    [SerializeField] private string lobbySceneName = "The lobby";
+    [Tooltip("Exact Lobby / Hub scene name in Build Settings loaded when clicking START.")]
+    [SerializeField] private string lobbySceneName = "The Lobby";
 
     [Header("Main Menu UI Buttons (ลากปุ่มจาก Hierarchy มาใส่)")]
     [SerializeField] private Button startButton;
@@ -24,6 +28,14 @@ public class MainMenuManager : MonoBehaviour
     [SerializeField] private Slider volumeSlider;
     [Tooltip("ข้อความตัวเลขเปอร์เซ็นต์เสียงฝั่งขวา (เช่น 80%)")]
     [SerializeField] private TextMeshProUGUI volumeValueText;
+    [Tooltip("Optional BGM volume slider (0-1).")]
+    [SerializeField] private Slider bgmVolumeSlider;
+    [Tooltip("Optional BGM volume percentage label.")]
+    [SerializeField] private TextMeshProUGUI bgmVolumeValueText;
+    [Tooltip("Optional SFX volume slider (0-1).")]
+    [SerializeField] private Slider sfxVolumeSlider;
+    [Tooltip("Optional SFX volume percentage label.")]
+    [SerializeField] private TextMeshProUGUI sfxVolumeValueText;
 
     [Tooltip("ลาก Slider ปรับความไวเมาส์ฝั่งขวามาใส่ (ใช้เมาส์ลากเลื่อนซ้าย-ขวา)")]
     [SerializeField] private Slider sensitivitySlider;
@@ -39,8 +51,7 @@ public class MainMenuManager : MonoBehaviour
     private void Start()
     {
         Time.timeScale = 1.0f;
-        Cursor.lockState = CursorLockMode.None;
-        Cursor.visible = true;
+        CursorFocusService.RefreshCursorState();
 
         GameProgressionManager.Instance.LoadFromPrefs();
 
@@ -50,6 +61,29 @@ public class MainMenuManager : MonoBehaviour
         if (settingsPanel != null)
         {
             settingsPanel.SetActive(false);
+        }
+
+        if (EventSystem.current != null && startButton != null)
+        {
+            EventSystem.current.SetSelectedGameObject(startButton.gameObject);
+        }
+    }
+
+    private void Update()
+    {
+        if (settingsPanel == null || !settingsPanel.activeInHierarchy) return;
+
+        bool cancelPressed = false;
+#if ENABLE_INPUT_SYSTEM
+        if ((Keyboard.current != null && Keyboard.current.escapeKey.wasPressedThisFrame) ||
+            (Gamepad.current != null && (Gamepad.current.buttonEast.wasPressedThisFrame || Gamepad.current.startButton.wasPressedThisFrame)))
+        {
+            cancelPressed = true;
+        }
+#endif
+        if (cancelPressed)
+        {
+            CloseSettingsPanel();
         }
     }
 
@@ -101,6 +135,26 @@ public class MainMenuManager : MonoBehaviour
             volumeSlider.onValueChanged.AddListener(OnVolumeSliderChanged);
         }
 
+        if (bgmVolumeSlider != null)
+        {
+            bgmVolumeSlider.onValueChanged.RemoveAllListeners();
+            bgmVolumeSlider.minValue = 0f;
+            bgmVolumeSlider.maxValue = 1f;
+            bgmVolumeSlider.wholeNumbers = false;
+            bgmVolumeSlider.SetValueWithoutNotify(GameProgressionManager.Instance.BgmVolume);
+            bgmVolumeSlider.onValueChanged.AddListener(OnBgmVolumeSliderChanged);
+        }
+
+        if (sfxVolumeSlider != null)
+        {
+            sfxVolumeSlider.onValueChanged.RemoveAllListeners();
+            sfxVolumeSlider.minValue = 0f;
+            sfxVolumeSlider.maxValue = 1f;
+            sfxVolumeSlider.wholeNumbers = false;
+            sfxVolumeSlider.SetValueWithoutNotify(GameProgressionManager.Instance.SfxVolume);
+            sfxVolumeSlider.onValueChanged.AddListener(OnSfxVolumeSliderChanged);
+        }
+
         if (sensitivitySlider != null)
         {
             sensitivitySlider.onValueChanged.RemoveAllListeners();
@@ -114,29 +168,68 @@ public class MainMenuManager : MonoBehaviour
 
     public void OnStartGameClicked()
     {
-        SceneManager.LoadScene(lobbySceneName);
+        AudioManager.PlayUI(AudioKeys.UI_Confirm);
+        Time.timeScale = 1.0f;
+        string target = string.IsNullOrWhiteSpace(lobbySceneName) ? "The Lobby" : lobbySceneName.Trim();
+        if (Application.CanStreamedLevelBeLoaded(target))
+        {
+            SceneManager.LoadScene(target);
+        }
+        else if (Application.CanStreamedLevelBeLoaded("The Lobby"))
+        {
+            SceneManager.LoadScene("The Lobby");
+        }
+        else
+        {
+            Debug.LogError($"[MainMenuManager] Scene '{target}' is not in Build Settings.");
+        }
     }
 
     public void OpenSettingsPanel()
     {
+        AudioManager.PlayUI(AudioKeys.UI_Click);
         if (settingsPanel != null)
         {
             settingsPanel.SetActive(true);
+            settingsPanel.transform.SetAsLastSibling();
             RefreshSettingsUI();
+            if (EventSystem.current != null)
+            {
+                GameObject first = closeSettingsButton != null ? closeSettingsButton.gameObject : (volumeSlider != null ? volumeSlider.gameObject : null);
+                if (first != null) EventSystem.current.SetSelectedGameObject(first);
+            }
         }
     }
 
     public void CloseSettingsPanel()
     {
+        AudioManager.PlayUI(AudioKeys.UI_Back);
         if (settingsPanel != null)
         {
             settingsPanel.SetActive(false);
+            if (EventSystem.current != null)
+            {
+                GameObject restore = openSettingsButton != null ? openSettingsButton.gameObject : (startButton != null ? startButton.gameObject : null);
+                if (restore != null) EventSystem.current.SetSelectedGameObject(restore);
+            }
         }
     }
 
     public void OnVolumeSliderChanged(float val)
     {
         GameProgressionManager.Instance.SetMasterVolume(val);
+        RefreshSettingsUI();
+    }
+
+    public void OnBgmVolumeSliderChanged(float val)
+    {
+        GameProgressionManager.Instance.SetBgmVolume(val);
+        RefreshSettingsUI();
+    }
+
+    public void OnSfxVolumeSliderChanged(float val)
+    {
+        GameProgressionManager.Instance.SetSfxVolume(val);
         RefreshSettingsUI();
     }
 
@@ -148,14 +241,18 @@ public class MainMenuManager : MonoBehaviour
 
     public void OnToggleFullscreenClicked()
     {
+        AudioManager.PlayUI(AudioKeys.UI_Click);
         Screen.fullScreen = !Screen.fullScreen;
         RefreshSettingsUI();
     }
 
     public void OnResetSaveDataClicked()
     {
+        AudioManager.PlayUI(AudioKeys.UI_Click);
         GameProgressionManager.Instance.ResetAllSaveData();
         if (volumeSlider != null) volumeSlider.SetValueWithoutNotify(GameProgressionManager.Instance.MasterVolume);
+        if (bgmVolumeSlider != null) bgmVolumeSlider.SetValueWithoutNotify(GameProgressionManager.Instance.BgmVolume);
+        if (sfxVolumeSlider != null) sfxVolumeSlider.SetValueWithoutNotify(GameProgressionManager.Instance.SfxVolume);
         if (sensitivitySlider != null) sensitivitySlider.SetValueWithoutNotify(GameProgressionManager.Instance.MouseSensitivity);
         RefreshSettingsUI();
         Debug.Log("<color=yellow>[MainMenu] ล้างข้อมูลเซฟเรียบร้อยแล้ว!</color>");
@@ -164,9 +261,23 @@ public class MainMenuManager : MonoBehaviour
     private void RefreshSettingsUI()
     {
         var prog = GameProgressionManager.Instance;
+        if (prog == null) return;
+
+        if (volumeSlider != null)
+            volumeSlider.SetValueWithoutNotify(prog.MasterVolume);
+        if (bgmVolumeSlider != null)
+            bgmVolumeSlider.SetValueWithoutNotify(prog.BgmVolume);
+        if (sfxVolumeSlider != null)
+            sfxVolumeSlider.SetValueWithoutNotify(prog.SfxVolume);
+        if (sensitivitySlider != null)
+            sensitivitySlider.SetValueWithoutNotify(prog.MouseSensitivity);
 
         if (volumeValueText != null)
             volumeValueText.text = $"{Mathf.RoundToInt(prog.MasterVolume * 100f)}%";
+        if (bgmVolumeValueText != null)
+            bgmVolumeValueText.text = $"{Mathf.RoundToInt(prog.BgmVolume * 100f)}%";
+        if (sfxVolumeValueText != null)
+            sfxVolumeValueText.text = $"{Mathf.RoundToInt(prog.SfxVolume * 100f)}%";
 
         if (sensitivityValueText != null)
             sensitivityValueText.text = $"{prog.MouseSensitivity:F1}x";

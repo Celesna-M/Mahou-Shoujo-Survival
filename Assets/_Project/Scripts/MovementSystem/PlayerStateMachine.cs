@@ -2,12 +2,14 @@ using System;
 using UnityEngine;
 
 /// <summary>
-/// MovementSystem: 5 สถานะหลักของตัวละครผู้เล่นตาม GDD Section 3.3 (Character State Machine - FSM)
-/// 1. Locomotion : ยืนนิ่ง เดิน วิ่ง
-/// 2. Attack     : กำลังออกท่าคอมโบ (ล็อกการเดินชั่วขณะ แต่หมุนตัวตามทิศเมาส์/กล้องได้เล็กน้อย)
-/// 3. Skill      : กำลังใช้ท่าพิเศษประจำตัว
-/// 4. Dash       : กำลังพุ่งหลบ (ตัดจังหวะจาก Attack State ได้ทันที - Animation Cancel)
-/// 5. HitOrDead  : ถูกโจมตีชะงัก (Stagger) หรือพลังชีวิตเหลือ 0
+/// MovementSystem: 7-State Action FSM (Pre-Allocated Zero-GC Instances).
+/// 1. Locomotion : Idle / Walk / Run
+/// 2. Attack     : Basic Combo (cancels cleanly into Dash, Guard, or Skill)
+/// 3. Skill      : Active Skill (committed Super Armor / Invulnerability)
+/// 4. Dash       : Dodge I-Frames (can transition directly into Counter on Perfect Dodge)
+/// 5. HitOrDead  : Hit Stagger (with Anti-Stunlock Dodge-Escape after 0.12s) or Death
+/// 6. Guard      : Active Guard / Perfect Parry stance (reduced strafe speed)
+/// 7. Counter    : Invincible Counter-Riposte / 360 Shockwave Break
 /// </summary>
 public enum PlayerStateType
 {
@@ -15,7 +17,9 @@ public enum PlayerStateType
     Attack = 1,
     Skill = 2,
     Dash = 3,
-    HitOrDead = 4
+    HitOrDead = 4,
+    Guard = 5,
+    Counter = 6
 }
 
 public interface IPlayerState
@@ -29,15 +33,19 @@ public interface IPlayerState
 [DefaultExecutionOrder(-120)]
 public class PlayerStateMachine : MonoBehaviour
 {
-    [Header("1. FSM Live State Monitor (ดูสถานะปัจจุบันแบบเรียลไทม์)")]
+    [Header("1. FSM Live State Monitor")]
     [SerializeField] private PlayerStateType currentStateType = PlayerStateType.Locomotion;
     [SerializeField] private bool isDeadState = false;
 
-    [Header("2. Attack State Aim Assist & Hit Stagger Settings")]
-    [Tooltip("ความเร็วในการหันตัวเล็กน้อยตามทิศเมาส์/กล้องระหว่างออกท่าคอมโบใน Attack State")]
+    [Header("2. Attack State Aim Assist & Anti-Stunlock Hit Stagger Settings")]
+    [Tooltip("Exponential facing smoothing toward camera forward during non-locked Attack State.")]
     [SerializeField] private float attackStateTurnSpeed = 7.5f;
-    [Tooltip("ระยะเวลาชะงักเมื่อโดนโจมตีใน Hit State (วินาที)")]
+
+    [Tooltip("Base Hit Stagger lockout duration (seconds).")]
     [SerializeField] private float hitStaggerDuration = 0.28f;
+
+    [Tooltip("Minimum elapsed time in HitStagger before player can Dodge/Guard-cancel out (Anti-Stunlock Escape).")]
+    [SerializeField] private float hitStaggerEscapeDelay = 0.12f;
 
     private IPlayerState currentState;
     private readonly LocomotionState locomotionState = new LocomotionState();
@@ -45,13 +53,19 @@ public class PlayerStateMachine : MonoBehaviour
     private readonly SkillState skillState = new SkillState();
     private readonly DashState dashState = new DashState();
     private readonly HitOrDeadState hitOrDeadState = new HitOrDeadState();
+    private readonly GuardState guardState = new GuardState();
+    private readonly CounterState counterState = new CounterState();
 
     private PlayerMovement playerMovement;
     private PlayerCombat playerCombat;
     private PlayerHealth playerHealth;
+    private PlayerLockOn playerLockOn;
+    private PlayerDefenseController playerDefense;
     private Camera mainCam;
 
     private float hitStaggerTimer = 0f;
+    private float hitStaggerElapsed = 0f;
+    private float pendingHitStaggerOverride = -1f;
 
     public PlayerStateType CurrentStateType => currentStateType;
     public bool IsDead => isDeadState;
@@ -60,12 +74,21 @@ public class PlayerStateMachine : MonoBehaviour
     public bool IsInSkill => currentStateType == PlayerStateType.Skill;
     public bool IsInDash => currentStateType == PlayerStateType.Dash;
     public bool IsInHitOrDead => currentStateType == PlayerStateType.HitOrDead;
+    public bool IsInGuard => currentStateType == PlayerStateType.Guard;
+    public bool IsInCounter => currentStateType == PlayerStateType.Counter;
 
     public float AttackStateTurnSpeed => attackStateTurnSpeed;
     public PlayerMovement Movement => playerMovement;
     public PlayerCombat Combat => playerCombat;
     public PlayerHealth Health => playerHealth;
-    public Camera MainCamera => mainCam != null ? mainCam : (mainCam = Camera.main);
+    public PlayerLockOn LockOn => playerLockOn;
+    public PlayerDefenseController Defense => playerDefense;
+    public Camera MainCamera => mainCam;
+
+    public void SetMainCamera(Camera cam)
+    {
+        if (cam != null) mainCam = cam;
+    }
 
     public event Action<PlayerStateType, PlayerStateType> OnStateChanged;
 
@@ -74,7 +97,11 @@ public class PlayerStateMachine : MonoBehaviour
         playerMovement = GetComponent<PlayerMovement>();
         playerCombat = GetComponent<PlayerCombat>();
         playerHealth = GetComponent<PlayerHealth>();
-        mainCam = Camera.main;
+        playerLockOn = GetComponent<PlayerLockOn>();
+        playerDefense = GetComponent<PlayerDefenseController>();
+        mainCam = (PersistentPlayerCameraRig.Instance != null && PersistentPlayerCameraRig.Instance.MainCamera != null)
+            ? PersistentPlayerCameraRig.Instance.MainCamera
+            : Camera.main;
 
         currentState = locomotionState;
         currentStateType = PlayerStateType.Locomotion;
@@ -83,17 +110,17 @@ public class PlayerStateMachine : MonoBehaviour
 
     private void Update()
     {
-        if (VNManager.Instance != null && VNManager.Instance.IsPlayingVN) return;
+        if (Time.timeScale <= 0.01f) return;
+        if (!CursorFocusService.IsGameplayInputAllowed) return;
         currentState?.OnTick(this, Time.deltaTime);
     }
 
     // =========================================================================
-    // STRICT STATE TRANSITION GATEKEEPER (ป้องกันบั๊กกดปุ่มซ้อน 100%)
+    // STRICT STATE TRANSITION GATEKEEPER
     // =========================================================================
 
     public bool CanTransitionTo(PlayerStateType targetState, bool forceDead = false)
     {
-        // 1. หากตายแล้ว ห้ามสลับไปสถานะอื่นเด็ดขาดจนกว่าจะโหลดฉากใหม่
         if (isDeadState) return false;
         if (forceDead) return true;
 
@@ -103,22 +130,41 @@ public class PlayerStateMachine : MonoBehaviour
                 return currentStateType != PlayerStateType.Locomotion;
 
             case PlayerStateType.Attack:
-                // โจมตีได้เฉพาะจาก Locomotion หรือต่อเนื่องใน Attack (ห้ามกดตีระหว่าง Dash / Skill / Hit)
-                return currentStateType == PlayerStateType.Locomotion || currentStateType == PlayerStateType.Attack;
-
-            case PlayerStateType.Skill:
-                // กดสกิลได้จาก Locomotion หรือตัดจังหวะจาก Attack (ห้ามกดระหว่าง Dash / Hit / Skill ซ้อน)
-                return currentStateType == PlayerStateType.Locomotion || currentStateType == PlayerStateType.Attack;
-
-            case PlayerStateType.Dash:
-                // พุ่งหลบตัดจังหวะจาก Locomotion, Attack หรือ Skill ได้ทันที (Animation Cancel!) แต่ห้ามตัดตอนติด Hit/Dead
                 return currentStateType == PlayerStateType.Locomotion
                     || currentStateType == PlayerStateType.Attack
-                    || currentStateType == PlayerStateType.Skill;
+                    || currentStateType == PlayerStateType.Guard;
+
+            case PlayerStateType.Skill:
+                return currentStateType == PlayerStateType.Locomotion
+                    || currentStateType == PlayerStateType.Attack
+                    || currentStateType == PlayerStateType.Guard;
+
+            case PlayerStateType.Dash:
+                // Dodge cancels Locomotion, Attack, Guard, OR escapes HitStagger after 0.12s (Anti-Stunlock!)
+                if (currentStateType == PlayerStateType.HitOrDead)
+                    return hitStaggerElapsed >= hitStaggerEscapeDelay;
+
+                return currentStateType == PlayerStateType.Locomotion
+                    || currentStateType == PlayerStateType.Attack
+                    || currentStateType == PlayerStateType.Guard;
+
+            case PlayerStateType.Guard:
+                if (currentStateType == PlayerStateType.HitOrDead)
+                    return hitStaggerElapsed >= hitStaggerEscapeDelay;
+
+                return currentStateType == PlayerStateType.Locomotion
+                    || currentStateType == PlayerStateType.Attack;
+
+            case PlayerStateType.Counter:
+                return currentStateType == PlayerStateType.Locomotion
+                    || currentStateType == PlayerStateType.Attack
+                    || currentStateType == PlayerStateType.Guard
+                    || currentStateType == PlayerStateType.Dash;
 
             case PlayerStateType.HitOrDead:
-                // พุ่งหลบ (Dash I-Frame) และ Skill (Super Armor) จะไม่ถูกตัดเข้า Hit Stagger
-                return currentStateType != PlayerStateType.Dash && currentStateType != PlayerStateType.Skill;
+                return currentStateType != PlayerStateType.Dash
+                    && currentStateType != PlayerStateType.Skill
+                    && currentStateType != PlayerStateType.Counter;
 
             default:
                 return false;
@@ -132,20 +178,24 @@ public class PlayerStateMachine : MonoBehaviour
         PlayerStateType previous = currentStateType;
         if (forceDead) isDeadState = true;
 
-        // หากสลับเข้า Dash หรือ HitOrDead จาก Attack/Skill ให้ยกเลิก Hitbox ค้างทันที
-        if ((targetState == PlayerStateType.Dash || targetState == PlayerStateType.HitOrDead) &&
+        // Exit previous state and update currentStateType BEFORE cancelling combat
+        // so CancelCombat() -> ReturnToLocomotionIfState(Attack) never re-entrantly mutates the transition!
+        currentState?.OnExit(this);
+        currentStateType = targetState;
+        currentState = ResolveStateObject(targetState);
+
+        if ((targetState == PlayerStateType.Dash || targetState == PlayerStateType.HitOrDead ||
+             targetState == PlayerStateType.Guard || targetState == PlayerStateType.Counter) &&
             (previous == PlayerStateType.Attack || previous == PlayerStateType.Skill))
         {
             playerCombat?.CancelCombat();
         }
 
-        currentState?.OnExit(this);
-        currentStateType = targetState;
-        currentState = ResolveStateObject(targetState);
-
         if (targetState == PlayerStateType.HitOrDead && !isDeadState)
         {
-            hitStaggerTimer = hitStaggerDuration;
+            hitStaggerTimer = pendingHitStaggerOverride > 0f ? pendingHitStaggerOverride : hitStaggerDuration;
+            hitStaggerElapsed = 0f;
+            pendingHitStaggerOverride = -1f;
         }
 
         currentState.OnEnter(this);
@@ -153,9 +203,11 @@ public class PlayerStateMachine : MonoBehaviour
         return true;
     }
 
-    public void TriggerHitStagger()
+    public void TriggerHitStagger(float customDuration = -1f)
     {
+        pendingHitStaggerOverride = customDuration;
         TryTransitionTo(PlayerStateType.HitOrDead, false);
+        pendingHitStaggerOverride = -1f;
     }
 
     public void TriggerDeathState()
@@ -174,6 +226,7 @@ public class PlayerStateMachine : MonoBehaviour
     public void TickHitStaggerTimer(float dt)
     {
         if (isDeadState) return;
+        hitStaggerElapsed += dt;
         hitStaggerTimer -= dt;
         if (hitStaggerTimer <= 0f)
         {
@@ -189,12 +242,14 @@ public class PlayerStateMachine : MonoBehaviour
             case PlayerStateType.Skill: return skillState;
             case PlayerStateType.Dash: return dashState;
             case PlayerStateType.HitOrDead: return hitOrDeadState;
+            case PlayerStateType.Guard: return guardState;
+            case PlayerStateType.Counter: return counterState;
             default: return locomotionState;
         }
     }
 
     // =========================================================================
-    // 5 CONCRETE FSM STATES (ZERO-GC PRE-ALLOCATED INSTANCES)
+    // 7 CONCRETE FSM STATES (ZERO-GC PRE-ALLOCATED INSTANCES)
     // =========================================================================
 
     private sealed class LocomotionState : IPlayerState
@@ -203,11 +258,14 @@ public class PlayerStateMachine : MonoBehaviour
 
         public void OnEnter(PlayerStateMachine fsm)
         {
-            if (fsm.Movement != null) fsm.Movement.CanMove = true;
+            if (fsm.Movement != null)
+            {
+                fsm.Movement.CanMove = true;
+                fsm.Movement.MoveSpeedMultiplier = 1.0f;
+            }
         }
 
         public void OnTick(PlayerStateMachine fsm, float deltaTime) { }
-
         public void OnExit(PlayerStateMachine fsm) { }
     }
 
@@ -222,7 +280,8 @@ public class PlayerStateMachine : MonoBehaviour
 
         public void OnTick(PlayerStateMachine fsm, float deltaTime)
         {
-            // GDD Section 3.3: ล็อกการเดินชั่วขณะ แต่หมุนตัวตามทิศเมาส์/กล้องได้เล็กน้อยระหว่างออกท่าคอมโบ
+            if (fsm.LockOn != null && fsm.LockOn.IsLockedOn) return;
+
             if (fsm.MainCamera != null)
             {
                 Vector3 camForward = fsm.MainCamera.transform.forward;
@@ -230,7 +289,8 @@ public class PlayerStateMachine : MonoBehaviour
                 if (camForward.sqrMagnitude > 0.01f)
                 {
                     Quaternion desiredRot = Quaternion.LookRotation(camForward.normalized);
-                    fsm.transform.rotation = Quaternion.Slerp(fsm.transform.rotation, desiredRot, fsm.AttackStateTurnSpeed * deltaTime);
+                    float t = 1f - Mathf.Exp(-fsm.AttackStateTurnSpeed * deltaTime);
+                    fsm.transform.rotation = Quaternion.Slerp(fsm.transform.rotation, desiredRot, t);
                 }
             }
         }
@@ -248,7 +308,6 @@ public class PlayerStateMachine : MonoBehaviour
         }
 
         public void OnTick(PlayerStateMachine fsm, float deltaTime) { }
-
         public void OnExit(PlayerStateMachine fsm) { }
     }
 
@@ -265,7 +324,11 @@ public class PlayerStateMachine : MonoBehaviour
 
         public void OnExit(PlayerStateMachine fsm)
         {
-            if (fsm.Movement != null && !fsm.IsDead) fsm.Movement.CanMove = true;
+            if (fsm.Movement != null)
+            {
+                fsm.Movement.CancelDodge();
+                if (!fsm.IsDead) fsm.Movement.CanMove = true;
+            }
         }
     }
 
@@ -288,21 +351,52 @@ public class PlayerStateMachine : MonoBehaviour
             if (fsm.Movement != null && !fsm.IsDead) fsm.Movement.CanMove = true;
         }
     }
-}
 
-/* ============================================================================
- * คำอธิบายการทำงานของโค้ดและฟังก์ชันทั้งหมดใน PlayerStateMachine.cs (MovementSystem)
- * (ส่วนนี้เป็นคอมเมนต์ล้วน 100% — คอมไพเลอร์และระบบเกมจะไม่นำไปรันเด็ดขาด)
- *
- * 1. PlayerStateType (5 สถานะหลักตาม GDD Section 3.3)
- *    - Locomotion (ยืน/เดิน/วิ่ง), Attack (ออกท่าคอมโบ + หันตัวตามกล้องได้เล็กน้อย),
- *      Skill (ออกท่าสกิลประจำตัว), Dash (พุ่งหลบ ตัดจังหวะจาก Attack ได้ทันที),
- *      HitOrDead (โดนโจมตีชะงัก Stagger หรือพลังชีวิตเหลือ 0)
- *
- * 2. CanTransitionTo(PlayerStateType targetState) & TryTransitionTo(...)
- *    - ตัวคุมกฎการเปลี่ยนสถานะกลาง (Single Source of Truth) ป้องกันบั๊กกดปุ่มซ้อน เช่น กดตีระหว่างกลิ้งหลบ
- *      หรือกดสกิลซ้อนตอนตาย และสั่งยกเลิก Hitbox ค้างทันทีเมื่อกด Dash ตัดท่าโจมตี (Animation Cancel)
- *
- * 3. Pre-allocated 5 Concrete States (Zero-GC)
- *    - จองอินสแตนซ์ของทั้ง 5 สถานะไว้ล่วงหน้า ไม่สร้าง Garbage Collection ระหว่างเปลี่ยนสถานะในฉากต่อสู้
- * ============================================================================ */
+    private sealed class GuardState : IPlayerState
+    {
+        public PlayerStateType StateType => PlayerStateType.Guard;
+
+        public void OnEnter(PlayerStateMachine fsm)
+        {
+            if (fsm.Movement != null)
+            {
+                fsm.Movement.CanMove = true;
+            }
+        }
+
+        public void OnTick(PlayerStateMachine fsm, float deltaTime) { }
+
+        public void OnExit(PlayerStateMachine fsm)
+        {
+            if (fsm.Defense != null)
+            {
+                fsm.Defense.StopGuarding(returnToLocomotion: false);
+            }
+            if (fsm.Movement != null)
+            {
+                fsm.Movement.MoveSpeedMultiplier = 1.0f;
+            }
+        }
+    }
+
+    private sealed class CounterState : IPlayerState
+    {
+        public PlayerStateType StateType => PlayerStateType.Counter;
+
+        public void OnEnter(PlayerStateMachine fsm)
+        {
+            if (fsm.Movement != null)
+            {
+                fsm.Movement.CanMove = false;
+                fsm.Movement.MoveSpeedMultiplier = 1.0f;
+            }
+        }
+
+        public void OnTick(PlayerStateMachine fsm, float deltaTime) { }
+
+        public void OnExit(PlayerStateMachine fsm)
+        {
+            if (fsm.Movement != null && !fsm.IsDead) fsm.Movement.CanMove = true;
+        }
+    }
+}

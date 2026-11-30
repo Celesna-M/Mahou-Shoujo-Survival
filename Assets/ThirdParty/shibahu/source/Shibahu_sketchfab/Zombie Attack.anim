@@ -90284,7 +90284,7 @@ AnimationClip:
     floatParameter: 0
     intParameter: 1
     messageOptions: 0
-  - time: 1.1166667
+  - time: 1.32
     functionName: end
     data: 
     objectReferenceParameter: {fileID: 0}

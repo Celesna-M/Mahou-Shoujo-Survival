@@ -1,0 +1,21 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: b74ec58df4c5b044097836f0e6a7f32f, type: 3}
+  m_Name: ArchetypeModule_ParrySpecialist
+  m_EditorClassIdentifier: Assembly-CSharp::ParrySpecialistModule_SO
+  moduleDisplayName: Parry Specialist (Chain Deflect & Riposte)
+  moduleSummary: Extended Parry window + instant multi-parry cooldown reset + empowered
+    Boss posture Riposte.
+  bonusParryWindowSeconds: 0.08
+  riposteDamageBonus: 1.45
+  riposteStaggerBonus: 1.75
+  extraDeflectStaggerBurst: 25

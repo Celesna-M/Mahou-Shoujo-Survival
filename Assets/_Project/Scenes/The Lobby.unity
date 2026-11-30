@@ -206,7 +206,7 @@ GameObject:
   - component: {fileID: 18288625}
   - component: {fileID: 18288626}
   m_Layer: 5
-  m_Name: 'Text_SelectedCharLore '
+  m_Name: Text_SelectedCharLore
   m_TagString: Untagged
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
@@ -259,7 +259,7 @@ MonoBehaviour:
   m_OnCullStateChanged:
     m_PersistentCalls:
       m_Calls: []
-  m_text: New Text
+  m_text: Balanced Striker | Fast melee combos & responsive dodge cancel.
   m_isRightToLeft: 0
   m_fontAsset: {fileID: 11400000, guid: 8f586378b4e144a9851e7b34d9b748ee, type: 2}
   m_sharedMaterial: {fileID: 2180264, guid: 8f586378b4e144a9851e7b34d9b748ee, type: 2}
@@ -498,7 +498,6 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::LobbyManager
   stageMapSceneName: StageMap
-  autoRefillEnergyOnEnterHub: 1
   mainMenuSceneName: MainMenu
   fallbackActionSceneName: The Action
   startBattleButton: {fileID: 1804731415}
@@ -506,45 +505,44 @@ MonoBehaviour:
   quitButton: {fileID: 0}
   starDustText: {fileID: 2078164974}
   shatteredCoreText: {fileID: 1317303971}
-  energyText: {fileID: 1400525871}
-  refillEnergyButton: {fileID: 290691790}
-  energyRefillStarDustCost: 20
+  characterDataAssets:
+  - {fileID: 11400000, guid: fd0d5468944d8bf4a9465c24d858cfd6, type: 2}
+  - {fileID: 11400000, guid: 40193ba42e35c4b469cfd634462fdab2, type: 2}
   characterScrollRect: {fileID: 2084931712}
   mouseWheelScrollSensitivity: 0.15
   characters:
-  - characterId: HIKARI
-    characterName: 
-    characterRoleAndLore: 
-    baseMaxHealth: 0
-    baseAttackDamage: 0
-    baseMoveSpeed: 0
-    themeColor: {r: 0, g: 0, b: 0, a: 0}
+  - characterData: {fileID: 11400000, guid: fd0d5468944d8bf4a9465c24d858cfd6, type: 2}
+    characterId: CHAR_01
+    characterName: HIKARI
+    combatArchetype: 0
+    characterRoleAndLore: Balanced Striker | Fast melee combos & responsive dodge
+      cancel.
+    baseMaxHealth: 110
+    baseAttackDamage: 24
+    baseMoveSpeed: 5.2
+    themeColor: {r: 0.92, g: 0.28, b: 0.58, a: 1}
     cardButton: {fileID: 1427361423}
-    cardBackground: {fileID: 0}
+    cardBackground: {fileID: 1427361424}
+    cardLabelText: {fileID: 0}
     characterPreviewObject: {fileID: 0}
-  - characterId: 
-    characterName: 
-    characterRoleAndLore: 
-    baseMaxHealth: 0
-    baseAttackDamage: 0
-    baseMoveSpeed: 0
-    themeColor: {r: 0, g: 0, b: 0, a: 0}
+  - characterData: {fileID: 11400000, guid: 40193ba42e35c4b469cfd634462fdab2, type: 2}
+    characterId: CHAR_02
+    characterName: HARU
+    combatArchetype: 2
+    characterRoleAndLore: Arcane Caster | Long-range homing magic bolts & high-output
+      laser beam.
+    baseMaxHealth: 95
+    baseAttackDamage: 20
+    baseMoveSpeed: 5.1
+    themeColor: {r: 0.9333334, g: 0.8666667, b: 0.509804, a: 1}
     cardButton: {fileID: 980168616}
-    cardBackground: {fileID: 0}
-    characterPreviewObject: {fileID: 0}
-  - characterId: 
-    characterName: 
-    characterRoleAndLore: 
-    baseMaxHealth: 0
-    baseAttackDamage: 0
-    baseMoveSpeed: 0
-    themeColor: {r: 0, g: 0, b: 0, a: 0}
-    cardButton: {fileID: 916908609}
-    cardBackground: {fileID: 0}
+    cardBackground: {fileID: 980168617}
+    cardLabelText: {fileID: 0}
     characterPreviewObject: {fileID: 0}
   selectedCharacterNameText: {fileID: 113901188}
   selectedCharacterLoreText: {fileID: 18288626}
   combinedStatsSummaryText: {fileID: 2144543563}
+  useGddUpgradeCostFormula: 1
   upgradeMaxHpButton: {fileID: 1640001181}
   upgradeMaxHpText: {fileID: 871506218}
   baseHpUpgradeCost: 30
@@ -559,7 +557,53 @@ MonoBehaviour:
   upgradeAttackButton: {fileID: 1443754769}
   upgradeAttackText: {fileID: 944875485}
   baseAttackCoreCost: 1
-  bonusAttackPerUpgrade: 5
+  bonusAttackPerUpgrade: 4
+  showRankBadgeInTitle: 1
+  showRankStoryInLore: 0
+  showMilestoneInStatsSummary: 0
+  starDustFormat: 'STAR DUST : {0}'
+  shatteredCoreFormat: 'SHATTERED CORE : {0}'
+  combinedCurrencyFormat: 'STAR DUST : {0}  |  CORE : {1}'
+  selectedCharTitleFormat: <b>{0}</b>
+  selectedCharTitleWithRankFormat: <b>{0}</b>  <color=#FFD700>[RANK {1}]</color>
+  selectedCharLoreFormat: '{0}'
+  selectedCharLoreWithStoryFormat: '{0}
+
+    <color=#FF99BB>{1}</color>'
+  combinedStatsSummaryFormat: "<b>RANK {0} \u2014 STATUS SUMMARY</b>\nHP : <b><color=#40FF80>{2:F0}</color></b>
+    (Base {3:F0} + {4:F0} | Lv.{5})\nSTAMINA : <b><color=#66E0FF>+{6:F0}/s Regen,
+    -{7:F1} Dodge</color></b> (Lv.{8})\nATK : <b><color=#FF6699>{9:F0}</color></b>
+    (Base {10:F0} + {11:F0} | Lv.{12})"
+  upgradeHpFormat: '<b>VITALITY (+{0:F0} MAX HP)</b>
+
+    Cost: {1} Star Dust  | 
+    Lv.{2} ({3:F0} HP)'
+  upgradeStaminaFormat: '<b>STAMINA (+{0:F0} Regen / -{1:F1} Dodge)</b>
+
+    Cost:
+    {2} Star Dust  |  Lv.{3}'
+  upgradeAttackFormat: '<b>RAW POWER (+{0:F0} ATK)</b>
+
+    Cost: {1} Core  |  Lv.{2}
+    ({3:F0} ATK)'
+  volumeValueFormat: '{0}%'
+  sensitivityValueFormat: '{0:F1}x'
+  fullscreenOnText: FULLSCREEN
+  fullscreenOffText: WINDOWED
+  openSettingsButton: {fileID: 1487667375}
+  settingsPanel: {fileID: 1400654547}
+  volumeSlider: {fileID: 72456898}
+  volumeValueText: {fileID: 2067031799}
+  bgmVolumeSlider: {fileID: 0}
+  bgmVolumeValueText: {fileID: 0}
+  sfxVolumeSlider: {fileID: 0}
+  sfxVolumeValueText: {fileID: 0}
+  sensitivitySlider: {fileID: 867100981}
+  sensitivityValueText: {fileID: 1125747805}
+  toggleFullscreenButton: {fileID: 972654755}
+  fullscreenStatusText: {fileID: 140669358}
+  resetSaveDataButton: {fileID: 821276270}
+  closeSettingsButton: {fileID: 1289898871}
   milestoneFlavorText: {fileID: 0}
   milestoneAccentImages: []
   mascotInteractButton: {fileID: 0}
@@ -567,23 +611,23 @@ MonoBehaviour:
   mascotDialogueBoxPanel: {fileID: 0}
   mascotSpeakerNameText: {fileID: 0}
   mascotDialogueBodyText: {fileID: 0}
-  showMascotGreetingOnEnterHub: 1
+  showMascotGreetingOnEnterHub: 0
   useTypewriterEffectOnDialogue: 1
   typewriterCharInterval: 0.02
-  appendItemLoreUnderUpgrades: 1
+  mascotSpeakerName: KYU-DOLL
+  mascotDialogues:
+  - '"Ready for the next rift? Check your upgrades before deploying."'
+  - '"Star Dust reinforces your Vitality and Stamina. Shattered Cores sharpen your
+    Attack."'
+  - '"Every Magical Girl fights differently. Pick the archetype that matches your
+    style."'
+  appendItemLoreUnderUpgrades: 0
   upgrade1VitalityLoreText: {fileID: 0}
   upgrade2StaminaLoreText: {fileID: 0}
   upgrade3RawPowerLoreText: {fileID: 0}
-  openSettingsButton: {fileID: 1487667375}
-  settingsPanel: {fileID: 1400654547}
-  volumeSlider: {fileID: 72456898}
-  volumeValueText: {fileID: 2067031799}
-  sensitivitySlider: {fileID: 867100981}
-  sensitivityValueText: {fileID: 1125747805}
-  toggleFullscreenButton: {fileID: 972654755}
-  fullscreenStatusText: {fileID: 140669358}
-  resetSaveDataButton: {fileID: 821276270}
-  closeSettingsButton: {fileID: 1289898871}
+  upgrade1VitalityLore: Reinforces maximum Vitality using crystallized Star Dust.
+  upgrade2StaminaLore: Improves Stamina recovery speed and reduces Dodge cost.
+  upgrade3RawPowerLore: Channels Shattered Cores to permanently boost Attack Power.
 --- !u!4 &66928364
 Transform:
   m_ObjectHideFlags: 0
@@ -593,7 +637,7 @@ Transform:
   m_GameObject: {fileID: 66928362}
   serializedVersion: 2
   m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
-  m_LocalPosition: {x: 2720.8484, y: 0, z: 127812.22}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -701,7 +745,7 @@ GameObject:
   - component: {fileID: 113901189}
   - component: {fileID: 113901188}
   m_Layer: 5
-  m_Name: 'Text_SelectedCharName '
+  m_Name: Text_SelectedCharName
   m_TagString: Untagged
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
@@ -746,7 +790,7 @@ MonoBehaviour:
   m_OnCullStateChanged:
     m_PersistentCalls:
       m_Calls: []
-  m_text: New Text
+  m_text: 'HIKARI [RANK E]'
   m_isRightToLeft: 0
   m_fontAsset: {fileID: 11400000, guid: 8f586378b4e144a9851e7b34d9b748ee, type: 2}
   m_sharedMaterial: {fileID: 2180264, guid: 8f586378b4e144a9851e7b34d9b748ee, type: 2}
@@ -963,145 +1007,6 @@ CanvasRenderer:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 140669356}
   m_CullTransparentMesh: 1
---- !u!1 &191832097
-GameObject:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  serializedVersion: 6
-  m_Component:
-  - component: {fileID: 191832098}
-  - component: {fileID: 191832100}
-  - component: {fileID: 191832099}
-  m_Layer: 5
-  m_Name: Text (TMP)
-  m_TagString: Untagged
-  m_Icon: {fileID: 0}
-  m_NavMeshLayer: 0
-  m_StaticEditorFlags: 0
-  m_IsActive: 1
---- !u!224 &191832098
-RectTransform:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 191832097}
-  m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
-  m_LocalPosition: {x: 0, y: 0, z: 0}
-  m_LocalScale: {x: 1, y: 1, z: 1}
-  m_ConstrainProportionsScale: 0
-  m_Children: []
-  m_Father: {fileID: 980168615}
-  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
-  m_AnchorMin: {x: 0, y: 0}
-  m_AnchorMax: {x: 1, y: 1}
-  m_AnchoredPosition: {x: 0, y: 0}
-  m_SizeDelta: {x: 0, y: 0}
-  m_Pivot: {x: 0.5, y: 0.5}
---- !u!114 &191832099
-MonoBehaviour:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 191832097}
-  m_Enabled: 1
-  m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: f4688fdb7df04437aeb418b961361dc5, type: 3}
-  m_Name: 
-  m_EditorClassIdentifier: Unity.TextMeshPro::TMPro.TextMeshProUGUI
-  m_Material: {fileID: 0}
-  m_Color: {r: 1, g: 1, b: 1, a: 1}
-  m_RaycastTarget: 1
-  m_RaycastPadding: {x: 0, y: 0, z: 0, w: 0}
-  m_Maskable: 1
-  m_OnCullStateChanged:
-    m_PersistentCalls:
-      m_Calls: []
-  m_text: 'AKANE
-
-'
-  m_isRightToLeft: 0
-  m_fontAsset: {fileID: 11400000, guid: 8f586378b4e144a9851e7b34d9b748ee, type: 2}
-  m_sharedMaterial: {fileID: 2180264, guid: 8f586378b4e144a9851e7b34d9b748ee, type: 2}
-  m_fontSharedMaterials: []
-  m_fontMaterial: {fileID: 0}
-  m_fontMaterials: []
-  m_fontColor32:
-    serializedVersion: 2
-    rgba: 4281479730
-  m_fontColor: {r: 0.19607843, g: 0.19607843, b: 0.19607843, a: 1}
-  m_enableVertexGradient: 0
-  m_colorMode: 3
-  m_fontColorGradient:
-    topLeft: {r: 1, g: 1, b: 1, a: 1}
-    topRight: {r: 1, g: 1, b: 1, a: 1}
-    bottomLeft: {r: 1, g: 1, b: 1, a: 1}
-    bottomRight: {r: 1, g: 1, b: 1, a: 1}
-  m_fontColorGradientPreset: {fileID: 0}
-  m_spriteAsset: {fileID: 0}
-  m_tintAllSprites: 0
-  m_StyleSheet: {fileID: 0}
-  m_TextStyleHashCode: -1183493901
-  m_overrideHtmlColors: 0
-  m_faceColor:
-    serializedVersion: 2
-    rgba: 4294967295
-  m_fontSize: 24
-  m_fontSizeBase: 24
-  m_fontWeight: 400
-  m_enableAutoSizing: 0
-  m_fontSizeMin: 18
-  m_fontSizeMax: 72
-  m_fontStyle: 0
-  m_HorizontalAlignment: 2
-  m_VerticalAlignment: 512
-  m_textAlignment: 65535
-  m_characterSpacing: 0
-  m_characterHorizontalScale: 1
-  m_wordSpacing: 0
-  m_lineSpacing: 0
-  m_lineSpacingMax: 0
-  m_paragraphSpacing: 0
-  m_charWidthMaxAdj: 0
-  m_TextWrappingMode: 1
-  m_wordWrappingRatios: 0.4
-  m_overflowMode: 0
-  m_linkedTextComponent: {fileID: 0}
-  parentLinkedComponent: {fileID: 0}
-  m_enableKerning: 0
-  m_ActiveFontFeatures: 6e72656b
-  m_enableExtraPadding: 0
-  checkPaddingRequired: 0
-  m_isRichText: 1
-  m_EmojiFallbackSupport: 1
-  m_parseCtrlCharacters: 1
-  m_isOrthographic: 1
-  m_isCullingEnabled: 0
-  m_horizontalMapping: 0
-  m_verticalMapping: 0
-  m_uvLineOffset: 0
-  m_geometrySortingOrder: 0
-  m_IsTextObjectScaleStatic: 0
-  m_VertexBufferAutoSizeReduction: 0
-  m_useMaxVisibleDescender: 1
-  m_pageToDisplay: 1
-  m_margin: {x: 0, y: 0, z: 0, w: 0}
-  m_isUsingLegacyAnimationComponent: 0
-  m_isVolumetricText: 0
-  m_hasFontAssetChanged: 0
-  m_baseMaterial: {fileID: 0}
-  m_maskOffset: {x: 0, y: 0, z: 0, w: 0}
---- !u!222 &191832100
-CanvasRenderer:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 191832097}
-  m_CullTransparentMesh: 1
 --- !u!1 &268252278
 GameObject:
   m_ObjectHideFlags: 0
@@ -1138,127 +1043,6 @@ RectTransform:
   m_AnchoredPosition: {x: -5, y: 0}
   m_SizeDelta: {x: -20, y: 0}
   m_Pivot: {x: 0.5, y: 0.5}
---- !u!1 &290691788
-GameObject:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  serializedVersion: 6
-  m_Component:
-  - component: {fileID: 290691789}
-  - component: {fileID: 290691792}
-  - component: {fileID: 290691791}
-  - component: {fileID: 290691790}
-  m_Layer: 5
-  m_Name: Button_RefillEnergy
-  m_TagString: Untagged
-  m_Icon: {fileID: 0}
-  m_NavMeshLayer: 0
-  m_StaticEditorFlags: 0
-  m_IsActive: 1
---- !u!224 &290691789
-RectTransform:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 290691788}
-  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
-  m_LocalPosition: {x: 0, y: 0, z: 0}
-  m_LocalScale: {x: 1, y: 1, z: 1}
-  m_ConstrainProportionsScale: 0
-  m_Children:
-  - {fileID: 1336321387}
-  m_Father: {fileID: 438131836}
-  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
-  m_AnchorMin: {x: 0.5, y: 0.5}
-  m_AnchorMax: {x: 0.5, y: 0.5}
-  m_AnchoredPosition: {x: -500, y: 390}
-  m_SizeDelta: {x: 190, y: 50}
-  m_Pivot: {x: 0.5, y: 0.5}
---- !u!114 &290691790
-MonoBehaviour:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 290691788}
-  m_Enabled: 1
-  m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: 4e29b1a8efbd4b44bb3f3716e73f07ff, type: 3}
-  m_Name: 
-  m_EditorClassIdentifier: UnityEngine.UI::UnityEngine.UI.Button
-  m_Navigation:
-    m_Mode: 3
-    m_WrapAround: 0
-    m_SelectOnUp: {fileID: 0}
-    m_SelectOnDown: {fileID: 0}
-    m_SelectOnLeft: {fileID: 0}
-    m_SelectOnRight: {fileID: 0}
-  m_Transition: 1
-  m_Colors:
-    m_NormalColor: {r: 1, g: 1, b: 1, a: 1}
-    m_HighlightedColor: {r: 0.9607843, g: 0.9607843, b: 0.9607843, a: 1}
-    m_PressedColor: {r: 0.78431374, g: 0.78431374, b: 0.78431374, a: 1}
-    m_SelectedColor: {r: 0.9607843, g: 0.9607843, b: 0.9607843, a: 1}
-    m_DisabledColor: {r: 0.78431374, g: 0.78431374, b: 0.78431374, a: 0.5019608}
-    m_ColorMultiplier: 1
-    m_FadeDuration: 0.1
-  m_SpriteState:
-    m_HighlightedSprite: {fileID: 0}
-    m_PressedSprite: {fileID: 0}
-    m_SelectedSprite: {fileID: 0}
-    m_DisabledSprite: {fileID: 0}
-  m_AnimationTriggers:
-    m_NormalTrigger: Normal
-    m_HighlightedTrigger: Highlighted
-    m_PressedTrigger: Pressed
-    m_SelectedTrigger: Selected
-    m_DisabledTrigger: Disabled
-  m_Interactable: 1
-  m_TargetGraphic: {fileID: 290691791}
-  m_OnClick:
-    m_PersistentCalls:
-      m_Calls: []
---- !u!114 &290691791
-MonoBehaviour:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 290691788}
-  m_Enabled: 1
-  m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: fe87c0e1cc204ed48ad3b37840f39efc, type: 3}
-  m_Name: 
-  m_EditorClassIdentifier: UnityEngine.UI::UnityEngine.UI.Image
-  m_Material: {fileID: 0}
-  m_Color: {r: 1, g: 1, b: 1, a: 1}
-  m_RaycastTarget: 1
-  m_RaycastPadding: {x: 0, y: 0, z: 0, w: 0}
-  m_Maskable: 1
-  m_OnCullStateChanged:
-    m_PersistentCalls:
-      m_Calls: []
-  m_Sprite: {fileID: 10905, guid: 0000000000000000f000000000000000, type: 0}
-  m_Type: 1
-  m_PreserveAspect: 0
-  m_FillCenter: 1
-  m_FillMethod: 4
-  m_FillAmount: 1
-  m_FillClockwise: 1
-  m_FillOrigin: 0
-  m_UseSpriteMesh: 0
-  m_PixelsPerUnitMultiplier: 1
---- !u!222 &290691792
-CanvasRenderer:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 290691788}
-  m_CullTransparentMesh: 1
 --- !u!1 &294030480
 GameObject:
   m_ObjectHideFlags: 0
@@ -1271,7 +1055,7 @@ GameObject:
   - component: {fileID: 294030483}
   - component: {fileID: 294030482}
   m_Layer: 5
-  m_Name: Image (3)
+  m_Name: Corner_BottomRight
   m_TagString: Untagged
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
@@ -1483,7 +1267,7 @@ GameObject:
   - component: {fileID: 334180428}
   - component: {fileID: 334180427}
   m_Layer: 5
-  m_Name: Image (2)
+  m_Name: Corner_BottomLeft
   m_TagString: Untagged
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
@@ -1558,7 +1342,7 @@ GameObject:
   - component: {fileID: 338056595}
   - component: {fileID: 338056594}
   m_Layer: 5
-  m_Name: Image (1)
+  m_Name: Corner_TopRight
   m_TagString: Untagged
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
@@ -2006,8 +1790,6 @@ RectTransform:
   - {fileID: 2144543562}
   - {fileID: 1487667378}
   - {fileID: 1400654550}
-  - {fileID: 1400525870}
-  - {fileID: 290691789}
   m_Father: {fileID: 0}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
   m_AnchorMin: {x: 0, y: 0}
@@ -2049,7 +1831,7 @@ MonoBehaviour:
   m_ScaleFactor: 1
   m_ReferenceResolution: {x: 1920, y: 1080}
   m_ScreenMatchMode: 0
-  m_MatchWidthOrHeight: 0
+  m_MatchWidthOrHeight: 0.5
   m_PhysicalUnit: 3
   m_FallbackScreenDPI: 96
   m_DefaultSpriteDPI: 96
@@ -2537,7 +2319,6 @@ RectTransform:
   m_Children:
   - {fileID: 1427361422}
   - {fileID: 980168615}
-  - {fileID: 916908608}
   m_Father: {fileID: 2084931711}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
   m_AnchorMin: {x: 0.5, y: 0.5}
@@ -2991,9 +2772,7 @@ MonoBehaviour:
   m_OnCullStateChanged:
     m_PersistentCalls:
       m_Calls: []
-  m_text: 'UpgradeMaxHP
-
-'
+  m_text: VITALITY BOOST
   m_isRightToLeft: 0
   m_fontAsset: {fileID: 11400000, guid: 8f586378b4e144a9851e7b34d9b748ee, type: 2}
   m_sharedMaterial: {fileID: 2180264, guid: 8f586378b4e144a9851e7b34d9b748ee, type: 2}
@@ -3002,8 +2781,8 @@ MonoBehaviour:
   m_fontMaterials: []
   m_fontColor32:
     serializedVersion: 2
-    rgba: 4281479730
-  m_fontColor: {r: 0.19607843, g: 0.19607843, b: 0.19607843, a: 1}
+    rgba: 4294967295
+  m_fontColor: {r: 1, g: 1, b: 1, a: 1}
   m_enableVertexGradient: 0
   m_colorMode: 3
   m_fontColorGradient:
@@ -3140,127 +2919,6 @@ CanvasRenderer:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 888115845}
   m_CullTransparentMesh: 1
---- !u!1 &916908607
-GameObject:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  serializedVersion: 6
-  m_Component:
-  - component: {fileID: 916908608}
-  - component: {fileID: 916908611}
-  - component: {fileID: 916908610}
-  - component: {fileID: 916908609}
-  m_Layer: 5
-  m_Name: CharCard_03
-  m_TagString: Untagged
-  m_Icon: {fileID: 0}
-  m_NavMeshLayer: 0
-  m_StaticEditorFlags: 0
-  m_IsActive: 1
---- !u!224 &916908608
-RectTransform:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 916908607}
-  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
-  m_LocalPosition: {x: 0, y: 0, z: 0}
-  m_LocalScale: {x: 1, y: 1, z: 1}
-  m_ConstrainProportionsScale: 0
-  m_Children:
-  - {fileID: 2144482986}
-  m_Father: {fileID: 655331879}
-  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
-  m_AnchorMin: {x: 0.5, y: 0.5}
-  m_AnchorMax: {x: 0.5, y: 0.5}
-  m_AnchoredPosition: {x: 340, y: 0}
-  m_SizeDelta: {x: 300, y: 330}
-  m_Pivot: {x: 0.5, y: 0.5}
---- !u!114 &916908609
-MonoBehaviour:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 916908607}
-  m_Enabled: 1
-  m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: 4e29b1a8efbd4b44bb3f3716e73f07ff, type: 3}
-  m_Name: 
-  m_EditorClassIdentifier: UnityEngine.UI::UnityEngine.UI.Button
-  m_Navigation:
-    m_Mode: 3
-    m_WrapAround: 0
-    m_SelectOnUp: {fileID: 0}
-    m_SelectOnDown: {fileID: 0}
-    m_SelectOnLeft: {fileID: 0}
-    m_SelectOnRight: {fileID: 0}
-  m_Transition: 1
-  m_Colors:
-    m_NormalColor: {r: 1, g: 1, b: 1, a: 1}
-    m_HighlightedColor: {r: 0.9607843, g: 0.9607843, b: 0.9607843, a: 1}
-    m_PressedColor: {r: 0.78431374, g: 0.78431374, b: 0.78431374, a: 1}
-    m_SelectedColor: {r: 0.9607843, g: 0.9607843, b: 0.9607843, a: 1}
-    m_DisabledColor: {r: 0.78431374, g: 0.78431374, b: 0.78431374, a: 0.5019608}
-    m_ColorMultiplier: 1
-    m_FadeDuration: 0.1
-  m_SpriteState:
-    m_HighlightedSprite: {fileID: 0}
-    m_PressedSprite: {fileID: 0}
-    m_SelectedSprite: {fileID: 0}
-    m_DisabledSprite: {fileID: 0}
-  m_AnimationTriggers:
-    m_NormalTrigger: Normal
-    m_HighlightedTrigger: Highlighted
-    m_PressedTrigger: Pressed
-    m_SelectedTrigger: Selected
-    m_DisabledTrigger: Disabled
-  m_Interactable: 1
-  m_TargetGraphic: {fileID: 916908610}
-  m_OnClick:
-    m_PersistentCalls:
-      m_Calls: []
---- !u!114 &916908610
-MonoBehaviour:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 916908607}
-  m_Enabled: 1
-  m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: fe87c0e1cc204ed48ad3b37840f39efc, type: 3}
-  m_Name: 
-  m_EditorClassIdentifier: UnityEngine.UI::UnityEngine.UI.Image
-  m_Material: {fileID: 0}
-  m_Color: {r: 1, g: 1, b: 1, a: 1}
-  m_RaycastTarget: 1
-  m_RaycastPadding: {x: 0, y: 0, z: 0, w: 0}
-  m_Maskable: 1
-  m_OnCullStateChanged:
-    m_PersistentCalls:
-      m_Calls: []
-  m_Sprite: {fileID: 10905, guid: 0000000000000000f000000000000000, type: 0}
-  m_Type: 1
-  m_PreserveAspect: 0
-  m_FillCenter: 1
-  m_FillMethod: 4
-  m_FillAmount: 1
-  m_FillClockwise: 1
-  m_FillOrigin: 0
-  m_UseSpriteMesh: 0
-  m_PixelsPerUnitMultiplier: 1
---- !u!222 &916908611
-CanvasRenderer:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 916908607}
-  m_CullTransparentMesh: 1
 --- !u!1 &944875484
 GameObject:
   m_ObjectHideFlags: 0
@@ -3299,7 +2957,7 @@ MonoBehaviour:
   m_OnCullStateChanged:
     m_PersistentCalls:
       m_Calls: []
-  m_text: UpgradeAttack
+  m_text: RAW POWER
   m_isRightToLeft: 0
   m_fontAsset: {fileID: 11400000, guid: 8f586378b4e144a9851e7b34d9b748ee, type: 2}
   m_sharedMaterial: {fileID: 2180264, guid: 8f586378b4e144a9851e7b34d9b748ee, type: 2}
@@ -3308,8 +2966,8 @@ MonoBehaviour:
   m_fontMaterials: []
   m_fontColor32:
     serializedVersion: 2
-    rgba: 4281479730
-  m_fontColor: {r: 0.19607843, g: 0.19607843, b: 0.19607843, a: 1}
+    rgba: 4294967295
+  m_fontColor: {r: 1, g: 1, b: 1, a: 1}
   m_enableVertexGradient: 0
   m_colorMode: 3
   m_fontColorGradient:
@@ -3549,13 +3207,12 @@ RectTransform:
   m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
-  m_Children:
-  - {fileID: 191832098}
+  m_Children: []
   m_Father: {fileID: 655331879}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
   m_AnchorMin: {x: 0.5, y: 0.5}
   m_AnchorMax: {x: 0.5, y: 0.5}
-  m_AnchoredPosition: {x: 0, y: 0}
+  m_AnchoredPosition: {x: 182, y: 0}
   m_SizeDelta: {x: 300, y: 330}
   m_Pivot: {x: 0.5, y: 0.5}
 --- !u!114 &980168616
@@ -3640,284 +3297,6 @@ CanvasRenderer:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 980168614}
   m_CullTransparentMesh: 1
---- !u!1 &1000595388
-GameObject:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  serializedVersion: 6
-  m_Component:
-  - component: {fileID: 1000595390}
-  - component: {fileID: 1000595389}
-  m_Layer: 0
-  m_Name: GameObject
-  m_TagString: Untagged
-  m_Icon: {fileID: 0}
-  m_NavMeshLayer: 0
-  m_StaticEditorFlags: 0
-  m_IsActive: 1
---- !u!114 &1000595389
-MonoBehaviour:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 1000595388}
-  m_Enabled: 1
-  m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: 68c55a77dbad8824f9a9868071dc914d, type: 3}
-  m_Name: 
-  m_EditorClassIdentifier: Assembly-CSharp::GameTextMasterConfig
-  persistAcrossAllScenes: 1
-  autoApplyStaticSceneUiLabels: 1
-  inspectorStaticSceneTexts:
-  - gameObjectName: Title_Text
-    textContent: 'MAHOU SHOUJO : SURVIVAL'
-  - gameObjectName: Button_StartGame
-    textContent: START GAME
-  - gameObjectName: Button_Settings
-    textContent: SETTINGS
-  - gameObjectName: Button_QuitGame
-    textContent: QUIT GAME
-  - gameObjectName: Header_SettingsTitle
-    textContent: SETTINGS
-  - gameObjectName: Label_MasterVolume
-    textContent: MASTER VOLUME
-  - gameObjectName: Label_MouseSensitivity
-    textContent: MOUSE SENSITIVITY
-  - gameObjectName: Label_DisplayMode
-    textContent: DISPLAY MODE
-  - gameObjectName: Label_SaveOrMatch
-    textContent: SYSTEM / MATCH CONTROL
-  - gameObjectName: Button_CloseSettings
-    textContent: < RESUME / CLOSE
-  - gameObjectName: Button_ResetSaveData
-    textContent: RESET SAVE DATA
-  - gameObjectName: Button_ExitBattleToLobby
-    textContent: EXIT TO LOBBY (QUIT STAGE)
-  - gameObjectName: Button_BackMainMenu
-    textContent: < MAIN MENU
-  - gameObjectName: Button_RefillEnergy
-    textContent: +1 ENERGY (20 DUST)
-  - gameObjectName: Button_GoToStageMap
-    textContent: SELECT STAGE >
-  - gameObjectName: Button_BackToLobby
-    textContent: < BACK TO LOBBY
-  - gameObjectName: StageNode_01
-    textContent: RANK E
-  - gameObjectName: StageNode_02
-    textContent: RANK D
-  - gameObjectName: StageNode_03
-    textContent: RANK C
-  - gameObjectName: StageNode_04
-    textContent: RANK B
-  - gameObjectName: StageNode_05
-    textContent: RANK A
-  - gameObjectName: StageNode_06
-    textContent: RANK S
-  inspectorSettingsVolumeFormat: '{0}%'
-  inspectorSettingsSensitivityFormat: '{0:F1}x'
-  inspectorSettingsFullscreenOn: FULLSCREEN
-  inspectorSettingsFullscreenOff: WINDOWED
-  inspectorRankLetters:
-  - E
-  - D
-  - C
-  - B
-  - A
-  - S
-  inspectorRankZoneNames:
-  - ABANDONED CLASSROOM
-  - DERELICT CITY STREET
-  - SHATTERED SUBWAY LINE
-  - FACELESS COMMERCIAL DISTRICT
-  - CRIMSON SANCTUM CORRIDOR
-  - CORE OF THE ABYSS
-  inspectorRankStoryLogs:
-  - 'STORY [RANK E] : Woke up inside an empty classroom. Dark static seals every
-    window.'
-  - 'STORY [RANK D] : Beyond the school gate, the city streets are frozen under a
-    blood-red sky.'
-  - 'STORY [RANK C] : Deep in the subway tunnels, the entities whisper fragments
-    of our forgotten names.'
-  - 'STORY [RANK B] : My Soul Gem burns darker with every battle. The loop is beginning
-    to fracture.'
-  - 'STORY [RANK A] : At the end of the crimson corridor, the source of the anomaly
-    pulses ahead.'
-  - 'STORY [RANK S] : The Abyss Core is breached. I am no longer prey trapped in
-    this dimension.'
-  inspectorMilestoneTier1Format: "[MILESTONE TIER 1 : FRAGILE SOUL] Kills: {0} |
-    Upgrades: Lv.{1} \u2014 \"My hands are still trembling, but I must fight to survive.\""
-  inspectorMilestoneTier2Format: "[MILESTONE TIER 2 : AWAKENED CREST] Kills: {0}
-    | Upgrades: Lv.{1} \u2014 \"The Star Dust is merging with my pulse. The pink
-    light is turning sharp.\""
-  inspectorMilestoneTier3Format: "[MILESTONE TIER 3 : CRIMSON RESONANCE] Kills: {0}
-    | Upgrades: Lv.{1} \u2014 \"Shattered Cores fuel my strikes. The entities now
-    hesitate before me.\""
-  inspectorMilestoneTier4Format: "[MILESTONE TIER 4 : ABYSS SOVEREIGN] Kills: {0}
-    | Upgrades: Lv.{1} \u2014 \"Crimson light surrounds me. This dimension can no
-    longer hold me captive.\""
-  inspectorCharacterIds:
-  - CHAR_01
-  - CHAR_02
-  - CHAR_03
-  inspectorCharacterNames:
-  - '01 : HIKARI - BRAWLER STRIKER'
-  - '02 : AKANE - CRIMSON BREAKER'
-  - '03 : SHIRO - AEGIS GUARDIAN'
-  inspectorCharacterLores:
-  - Balanced Striker | High mobility and fast melee combos.
-  - Heavy Breaker | Crushes enemy stagger gauges with heavy blows.
-  - Aegis Tank | High base health built for surviving relentless swarms.
-  inspectorLobbyEnergyRechargingFormat: 'ENERGY : {0} / {1} (+1 in {2}s)'
-  inspectorLobbyEnergyMaxFormat: 'ENERGY : {0} / {1} (MAX)'
-  inspectorLobbyStarDustFormat: 'STAR DUST : {0}'
-  inspectorLobbyShatteredCoreFormat: 'SHATTERED CORE : {0}'
-  inspectorLobbyShatteredCoreWithEnergyFormat: 'SHATTERED CORE : {0}  |  ENERGY :
-    {1}/{2}'
-  inspectorLobbyCombinedCurrencyFormat: 'STAR DUST : {0}  |  CORE : {1}  |  ENERGY
-    : {2}/{3}'
-  inspectorLobbySelectedCharTitleFormat: <b>{0}</b>  <color=#FFD700>[RANK {1}]</color>
-  inspectorLobbySelectedCharLoreFormat: '{0}
-
-    <color=#FF99BB>{1}</color></size>'
-  inspectorLobbyCombinedStatsSummaryFormat: "<b>RANK {0} ({1}) \u2014 STATUS SUMMARY</b>\n-
-    VITALITY (HP) : <b><color=#40FF80>{2:F0}</color></b>(Base {3:F0} + {4:F0} [Lv.{5}])\n-
-    STAMINA EFF. : <b><color=#66E0FF>+{6:F0}/s Regen, -{7:F1} Dodge Cost</color></b>
-    Lv.{8}]\n- RAW POWER (ATK) : <b><color=#FF6699>{9:F0}</color></b> (Base {10:F0}
-    + {11:F0} [Lv.{12}])\n<color=#FF88AA>{13}</color>"
-  inspectorLobbyUpgrade1VitalityFormat: '<b>1. VITALITY BOOST (+{0:F0} MAX HP)</b>
-
-    Cost:
-    {1} Star Dust  |  Lv.{2} ({3:F0} HP)'
-  inspectorLobbyUpgrade2StaminaFormat: '<b>2. STAMINA EFFICIENCY (+{0:F0} Regen /
-    -{1:F1} Dodge)</b>
-
-    Cost: {2} Star Dust  |  Lv.{3}'
-  inspectorLobbyUpgrade3RawPowerFormat: '<b>3. RAW POWER (+{0:F0} ATTACK)</b>
-
-    Cost:
-    {1} Shattered Core  |  Lv.{2} ({3:F0} ATK)'
-  inspectorStageNodeCodes:
-  - RANK E
-  - RANK D
-  - RANK C
-  - RANK B
-  - RANK A
-  - RANK S
-  inspectorStageNodeTitles:
-  - 'RANK E : ABANDONED CLASSROOM'
-  - 'RANK D : DERELICT CITY STREET'
-  - 'RANK C : SHATTERED SUBWAY LINE'
-  - 'RANK B : FACELESS PLAZA'
-  - 'RANK A : CRIMSON SANCTUM'
-  - 'RANK S : CORE OF THE ABYSS [FINAL]'
-  inspectorStageNodeDescriptions:
-  - Trapped in a derelict classroom. Break the static seal to escape outside.
-  - Ruined city streets beneath a blood-red sky.
-  - Underground tracks echoing with the whispers of fallen Magical Girls.
-  - Collapsed commercial center swarming with aggressive entities.
-  - Deep dimensional corridor guarded by Twin Elite Entities.
-  - The heart of the dimensional loop where the Abyss Sovereign awaits.
-  inspectorMapEnergyRechargingFormat: 'RANK {0}  |  ENERGY : {1} / {2} (+1 in {3}s)'
-  inspectorMapEnergyMaxFormat: 'RANK {0}  |  ENERGY : {1} / {2} (MAX)'
-  inspectorMapHeaderCharacterStatusFormat: '{0} <color=#FFD700>[RANK {1}]</color>
-
-    HP:
-    {2:F0} | ATK: {3:F0} | DUST: {4} | CORE: {5} | KILLS: {6}</size>'
-  inspectorMapDeployButtonReadyFormat: ENTER RANK {0} (-{1} ENERGY) >
-  inspectorMapDeployButtonNoEnergyFormat: NO ENERGY (0 / {0})
-  inspectorMapSelectedStageTitleFormat: '{0}  <color=#FFD700>[RANK {1}]</color>'
-  inspectorMapStageClearedBadge: <color=#40FF80>[CLEARED - REPEAT RUN]</color>
-  inspectorMapStageFirstClearBadgeFormat: '<color=#FFD700>[FIRST-CLEAR BONUS: +{0}
-    STAR DUST, +{1} CORE!]</color>'
-  inspectorMapSelectedStageDetailFormat: '{0} {1} (Normal: {2} | Boss: {3})
-
-    <color=#FF99BB>{4}</color></size>'
-  inspectorMapNotEnoughEnergyWarning: <color=#FF4444>[NOT ENOUGH ENERGY!] Wait for
-    Energy recharge or refill in Lobby.</color>
-  inspectorActionDefaultStageBanner: 'RANK E : ABANDONED CLASSROOM'
-  inspectorActionStageStartBannerFormat: 
-  inspectorActionBossApproachingBannerFormat: 'WARNING: RANK {0} GUARDIAN APPROACHING'
-  inspectorActionStageClearBanner: STAGE CLEAR!
-  inspectorActionStageClearFirstTimeBannerFormat: 'STAGE CLEAR!
-
-    <size=24><color=#FFD700>FIRST-CLEAR
-    BONUS: +{0} DUST | +{1} CORE</color></size>'
-  inspectorEnemyDefaultNormalName: THE ENTITY
-  inspectorEnemyDefaultBossNameFormat: RANK {0} GUARDIAN (BOSS)
-  inspectorHudExecutePromptText: '[F] EXECUTE (HEAL HP)'
-  inspectorHudStarDustCounterFormat: 'STAR DUST : {0}'
-  inspectorHudShatteredCoreCounterFormat: 'CORE : {0}'
-  inspectorHudFloatingGainFormat: + [{0}] {1}{2}
-  inspectorHudIconStarDust: STAR DUST
-  inspectorHudIconShatteredCore: CORE
-  inspectorHudIconMilestone: MILESTONE
-  inspectorHudKillMilestoneSuffixFormat: ' ({0} KILLS!)'
-  inspectorVictoryHeaderFormat: "<b>STAGE CLEAR \u2014 RANK {0}</b>"
-  inspectorVictoryStarDustLineFormat: '<color=#FFE040>+ [STAR DUST] : {0} (TOTAL:
-    {1})</color>'
-  inspectorVictoryShatteredCoreLineFormat: '<color=#F259FF>+ [SHATTERED CORE] : {0}
-    (TOTAL: {1})</color>'
-  inspectorVictoryFirstClearBonusLineFormat: '
-
-    <color=#FFD700>[FIRST-CLEAR BONUS!]
-    +{0} STAR DUST | +{1} CORE</color>'
-  inspectorVictoryRankPromotionLineFormat: '
-
-    <color=#00FFAA>[RANK PROMOTION!]
-    UNLOCKED RANK {0} ({1})</color>
-
-    <size=17><color=#FF99BB>{2}</color></size>'
-  inspectorMascotSpeakerName: KYU-DOLL (CURSED MASCOT)
-  inspectorMascotRandomDialogues:
-  - "\u0E01\u0E25\u0E31\u0E1A\u0E21\u0E32\u0E2D\u0E35\u0E01\u0E41\u0E25\u0E49\u0E27\u0E40\u0E2B\u0E23\u0E2D?
-    \u0E27\u0E34\u0E0D\u0E0D\u0E32\u0E13\u0E02\u0E2D\u0E07\u0E40\u0E18\u0E2D\u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E17\u0E31\u0E19\u0E41\u0E15\u0E01\u0E2A\u0E25\u0E32\u0E22\u0E40\u0E25\u0E22\u0E19\u0E30...
-    \u0E19\u0E48\u0E32\u0E40\u0E2A\u0E35\u0E22\u0E14\u0E32\u0E22\u0E08\u0E31\u0E07"
-  - "\u0E40\u0E28\u0E29 Star Dust \u0E1E\u0E27\u0E01\u0E19\u0E31\u0E49\u0E19... \u0E23\u0E39\u0E49\u0E44\u0E2B\u0E21\u0E27\u0E48\u0E32\u0E21\u0E31\u0E19\u0E40\u0E04\u0E22\u0E40\u0E1B\u0E47\u0E19\u0E04\u0E27\u0E32\u0E21\u0E2B\u0E27\u0E31\u0E07\u0E02\u0E2D\u0E07\u0E2A\u0E32\u0E27\u0E19\u0E49\u0E2D\u0E22\u0E40\u0E27\u0E17\u0E21\u0E19\u0E15\u0E23\u0E4C\u0E04\u0E19\u0E01\u0E48\u0E2D\u0E19\u0E46
-    \u0E19\u0E48\u0E30?"
-  - "\u0E22\u0E34\u0E48\u0E07\u0E40\u0E18\u0E2D\u0E2D\u0E31\u0E1B\u0E40\u0E01\u0E23\u0E14\u0E15\u0E31\u0E27\u0E40\u0E2D\u0E07\u0E21\u0E32\u0E01\u0E40\u0E17\u0E48\u0E32\u0E44\u0E2B\u0E23\u0E48
-    \u0E41\u0E2A\u0E07\u0E2A\u0E35\u0E0A\u0E21\u0E1E\u0E39\u0E43\u0E19\u0E15\u0E31\u0E27\u0E40\u0E18\u0E2D\u0E01\u0E47\u0E22\u0E34\u0E48\u0E07\u0E01\u0E25\u0E32\u0E22\u0E40\u0E1B\u0E47\u0E19\u0E2A\u0E35\u0E40\u0E25\u0E37\u0E2D\u0E14\u0E21\u0E32\u0E01\u0E02\u0E36\u0E49\u0E19\u0E40\u0E17\u0E48\u0E32\u0E19\u0E31\u0E49\u0E19...
-    \u0E2A\u0E31\u0E07\u0E40\u0E01\u0E15\u0E2B\u0E23\u0E37\u0E2D\u0E40\u0E1B\u0E25\u0E48\u0E32?"
-  - "\u0E1B\u0E23\u0E30\u0E15\u0E39\u0E2B\u0E49\u0E2D\u0E07\u0E40\u0E23\u0E35\u0E22\u0E19\u0E1A\u0E32\u0E19\u0E19\u0E31\u0E49\u0E19\u0E44\u0E21\u0E48\u0E44\u0E14\u0E49\u0E02\u0E31\u0E07\u0E1E\u0E27\u0E01\u0E21\u0E31\u0E19\u0E44\u0E27\u0E49\u0E2B\u0E23\u0E2D\u0E01...
-    \u0E21\u0E31\u0E19\u0E02\u0E31\u0E07 '\u0E1E\u0E27\u0E01\u0E40\u0E18\u0E2D' \u0E15\u0E48\u0E32\u0E07\u0E2B\u0E32\u0E01"
-  - "Shattered Core \u0E2D\u0E38\u0E48\u0E19\u0E14\u0E35\u0E43\u0E0A\u0E48\u0E44\u0E2B\u0E21\u0E25\u0E48\u0E30?
-    \u0E01\u0E34\u0E19\u0E21\u0E31\u0E19\u0E40\u0E02\u0E49\u0E32\u0E44\u0E1B\u0E40\u0E22\u0E2D\u0E30\u0E46
-    \u0E2A\u0E34 \u0E41\u0E25\u0E49\u0E27\u0E40\u0E18\u0E2D\u0E08\u0E30\u0E01\u0E25\u0E32\u0E22\u0E40\u0E1B\u0E47\u0E19\u0E1A\u0E2D\u0E2A\u0E15\u0E31\u0E27\u0E15\u0E48\u0E2D\u0E44\u0E1B\u0E02\u0E2D\u0E07\u0E21\u0E34\u0E15\u0E34\u0E19\u0E35\u0E49\u0E40\u0E2D\u0E07"
-  - "\u0E44\u0E21\u0E48\u0E15\u0E49\u0E2D\u0E07\u0E01\u0E25\u0E31\u0E27\u0E04\u0E27\u0E32\u0E21\u0E15\u0E32\u0E22\u0E2B\u0E23\u0E2D\u0E01
-    \u0E43\u0E19\u0E25\u0E39\u0E1B\u0E21\u0E34\u0E15\u0E34\u0E19\u0E35\u0E49... \u0E41\u0E21\u0E49\u0E41\u0E15\u0E48\u0E04\u0E27\u0E32\u0E21\u0E15\u0E32\u0E22\u0E01\u0E47\u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E2D\u0E19\u0E38\u0E0D\u0E32\u0E15\u0E43\u0E2B\u0E49\u0E40\u0E18\u0E2D\u0E1E\u0E31\u0E01\u0E1C\u0E48\u0E2D\u0E19"
-  inspectorUpgrade1VitalityItemLore: "\u0E40\u0E28\u0E29\u0E25\u0E30\u0E2D\u0E2D\u0E07\u0E14\u0E32\u0E27\u0E17\u0E35\u0E48\u0E15\u0E01\u0E1C\u0E25\u0E36\u0E01\u0E08\u0E32\u0E01\u0E04\u0E33\u0E2D\u0E18\u0E34\u0E29\u0E10\u0E32\u0E19\u0E17\u0E35\u0E48\u0E25\u0E49\u0E21\u0E40\u0E2B\u0E25\u0E27
-    \u0E0A\u0E48\u0E27\u0E22\u0E22\u0E37\u0E14\u0E2D\u0E32\u0E22\u0E38\u0E02\u0E31\u0E22\u0E02\u0E2D\u0E07\u0E20\u0E32\u0E0A\u0E19\u0E30\u0E17\u0E35\u0E48\u0E01\u0E33\u0E25\u0E31\u0E07\u0E23\u0E49\u0E32\u0E27\u0E09\u0E32\u0E19"
-  inspectorUpgrade2StaminaItemLore: "\u0E40\u0E2A\u0E35\u0E22\u0E07\u0E2A\u0E30\u0E17\u0E49\u0E2D\u0E19\u0E02\u0E2D\u0E07\u0E04\u0E19\u0E17\u0E35\u0E48\u0E1E\u0E22\u0E32\u0E22\u0E32\u0E21\u0E27\u0E34\u0E48\u0E07\u0E2B\u0E19\u0E35\u0E08\u0E32\u0E01\u0E25\u0E39\u0E1B\u0E21\u0E34\u0E15\u0E34\u0E19\u0E35\u0E49...
-    \u0E41\u0E21\u0E49\u0E2A\u0E38\u0E14\u0E17\u0E49\u0E32\u0E22\u0E08\u0E30\u0E44\u0E21\u0E48\u0E21\u0E35\u0E43\u0E04\u0E23\u0E2B\u0E19\u0E35\u0E1E\u0E49\u0E19\u0E01\u0E47\u0E15\u0E32\u0E21"
-  inspectorUpgrade3RawPowerItemLore: "\u0E41\u0E01\u0E48\u0E19\u0E27\u0E34\u0E0D\u0E0D\u0E32\u0E13\u0E2A\u0E35\u0E21\u0E48\u0E27\u0E07\u0E04\u0E25\u0E49\u0E33\u0E17\u0E35\u0E48\u0E04\u0E27\u0E31\u0E01\u0E2D\u0E2D\u0E01\u0E21\u0E32\u0E08\u0E32\u0E01\u0E23\u0E48\u0E32\u0E07\u0E1C\u0E39\u0E49\u0E04\u0E38\u0E21\u0E21\u0E34\u0E15\u0E34
-    \u0E21\u0E31\u0E19\u0E40\u0E15\u0E49\u0E19\u0E15\u0E38\u0E1A\u0E46 \u0E41\u0E25\u0E30\u0E01\u0E23\u0E30\u0E2B\u0E32\u0E22\u0E01\u0E32\u0E23\u0E2A\u0E31\u0E07\u0E2B\u0E32\u0E23\u0E04\u0E23\u0E31\u0E49\u0E07\u0E15\u0E48\u0E2D\u0E44\u0E1B"
-  inspectorDeathScreenTauntQuotes:
-  - "\u0E2D\u0E35\u0E01\u0E2B\u0E19\u0E36\u0E48\u0E07\u0E04\u0E27\u0E32\u0E21\u0E2B\u0E27\u0E31\u0E07\u0E17\u0E35\u0E48\u0E41\u0E2B\u0E25\u0E01\u0E2A\u0E25\u0E32\u0E22..."
-  - "\u0E04\u0E33\u0E2D\u0E18\u0E34\u0E29\u0E10\u0E32\u0E19\u0E02\u0E2D\u0E07\u0E40\u0E18\u0E2D...
-    \u0E44\u0E21\u0E48\u0E21\u0E35\u0E43\u0E04\u0E23\u0E44\u0E14\u0E49\u0E22\u0E34\u0E19\u0E43\u0E19\u0E21\u0E34\u0E15\u0E34\u0E19\u0E35\u0E49\u0E2B\u0E23\u0E2D\u0E01"
-  - "\u0E42\u0E0B\u0E25\u0E40\u0E08\u0E21\u0E17\u0E35\u0E48\u0E21\u0E37\u0E14\u0E21\u0E34\u0E14...
-    \u0E01\u0E33\u0E25\u0E31\u0E07\u0E01\u0E25\u0E37\u0E19\u0E01\u0E34\u0E19\u0E0A\u0E37\u0E48\u0E2D\u0E02\u0E2D\u0E07\u0E40\u0E18\u0E2D\u0E44\u0E1B\u0E17\u0E35\u0E25\u0E30\u0E19\u0E34\u0E14"
-  - "\u0E25\u0E39\u0E1B\u0E40\u0E27\u0E25\u0E32\u0E2B\u0E21\u0E38\u0E19\u0E01\u0E25\u0E31\u0E1A\u0E2D\u0E35\u0E01\u0E04\u0E23\u0E31\u0E49\u0E07...
-    \u0E1E\u0E23\u0E49\u0E2D\u0E21\u0E1A\u0E32\u0E14\u0E41\u0E1C\u0E25\u0E17\u0E35\u0E48\u0E25\u0E36\u0E01\u0E01\u0E27\u0E48\u0E32\u0E40\u0E14\u0E34\u0E21"
-  - "\u0E41\u0E21\u0E49\u0E41\u0E15\u0E48\u0E04\u0E27\u0E32\u0E21\u0E15\u0E32\u0E22...
-    \u0E01\u0E47\u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E2D\u0E19\u0E38\u0E0D\u0E32\u0E15\u0E43\u0E2B\u0E49\u0E40\u0E18\u0E2D\u0E2B\u0E25\u0E38\u0E14\u0E1E\u0E49\u0E19\u0E08\u0E32\u0E01\u0E2B\u0E49\u0E2D\u0E07\u0E40\u0E23\u0E35\u0E22\u0E19\u0E19\u0E35\u0E49"
---- !u!4 &1000595390
-Transform:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 1000595388}
-  serializedVersion: 2
-  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
-  m_LocalPosition: {x: 1870.6125, y: -0, z: 6224.655}
-  m_LocalScale: {x: 1, y: 1, z: 1}
-  m_ConstrainProportionsScale: 0
-  m_Children: []
-  m_Father: {fileID: 0}
-  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
 --- !u!1 &1003594657
 GameObject:
   m_ObjectHideFlags: 0
@@ -3931,7 +3310,7 @@ GameObject:
   - component: {fileID: 1003594659}
   - component: {fileID: 1003594661}
   m_Layer: 5
-  m_Name: 'Button_BackMainMenu '
+  m_Name: Button_BackMainMenu
   m_TagString: Untagged
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
@@ -4051,7 +3430,7 @@ GameObject:
   - component: {fileID: 1091433175}
   - component: {fileID: 1091433174}
   m_Layer: 5
-  m_Name: 'Label_MouseSensitivity  '
+  m_Name: Label_MouseSensitivity
   m_TagString: Untagged
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
@@ -4096,7 +3475,7 @@ MonoBehaviour:
   m_OnCullStateChanged:
     m_PersistentCalls:
       m_Calls: []
-  m_text: 'MOUSE SENSITIVITY '
+  m_text: MOUSE SENSITIVITY
   m_isRightToLeft: 0
   m_fontAsset: {fileID: 11400000, guid: 8f586378b4e144a9851e7b34d9b748ee, type: 2}
   m_sharedMaterial: {fileID: 2180264, guid: 8f586378b4e144a9851e7b34d9b748ee, type: 2}
@@ -4537,7 +3916,7 @@ GameObject:
   - component: {fileID: 1245144569}
   - component: {fileID: 1245144568}
   m_Layer: 5
-  m_Name: Image
+  m_Name: Corner_TopLeft
   m_TagString: Untagged
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
@@ -4665,7 +4044,7 @@ MonoBehaviour:
   m_OnCullStateChanged:
     m_PersistentCalls:
       m_Calls: []
-  m_text: UpgradeStamina
+  m_text: STAMINA EFFICIENCY
   m_isRightToLeft: 0
   m_fontAsset: {fileID: 11400000, guid: 8f586378b4e144a9851e7b34d9b748ee, type: 2}
   m_sharedMaterial: {fileID: 2180264, guid: 8f586378b4e144a9851e7b34d9b748ee, type: 2}
@@ -4674,8 +4053,8 @@ MonoBehaviour:
   m_fontMaterials: []
   m_fontColor32:
     serializedVersion: 2
-    rgba: 4281479730
-  m_fontColor: {r: 0.19607843, g: 0.19607843, b: 0.19607843, a: 1}
+    rgba: 4294967295
+  m_fontColor: {r: 1, g: 1, b: 1, a: 1}
   m_enableVertexGradient: 0
   m_colorMode: 3
   m_fontColorGradient:
@@ -4692,7 +4071,7 @@ MonoBehaviour:
   m_faceColor:
     serializedVersion: 2
     rgba: 4294967295
-  m_fontSize: 44.75
+  m_fontSize: 41.45
   m_fontSizeBase: 28
   m_fontWeight: 400
   m_enableAutoSizing: 1
@@ -4747,7 +4126,7 @@ GameObject:
   m_Component:
   - component: {fileID: 1265619500}
   m_Layer: 5
-  m_Name: GameObject
+  m_Name: StatsFrame_Corners
   m_TagString: Untagged
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
@@ -5033,280 +4412,6 @@ MonoBehaviour:
   m_hasFontAssetChanged: 0
   m_baseMaterial: {fileID: 0}
   m_maskOffset: {x: 0, y: 0, z: 0, w: 0}
---- !u!1 &1336321386
-GameObject:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  serializedVersion: 6
-  m_Component:
-  - component: {fileID: 1336321387}
-  - component: {fileID: 1336321389}
-  - component: {fileID: 1336321388}
-  m_Layer: 5
-  m_Name: Text (TMP)
-  m_TagString: Untagged
-  m_Icon: {fileID: 0}
-  m_NavMeshLayer: 0
-  m_StaticEditorFlags: 0
-  m_IsActive: 1
---- !u!224 &1336321387
-RectTransform:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 1336321386}
-  m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
-  m_LocalPosition: {x: 0, y: 0, z: 0}
-  m_LocalScale: {x: 1, y: 1, z: 1}
-  m_ConstrainProportionsScale: 0
-  m_Children: []
-  m_Father: {fileID: 290691789}
-  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
-  m_AnchorMin: {x: 0, y: 0}
-  m_AnchorMax: {x: 1, y: 1}
-  m_AnchoredPosition: {x: 0, y: 0}
-  m_SizeDelta: {x: 0, y: 0}
-  m_Pivot: {x: 0.5, y: 0.5}
---- !u!114 &1336321388
-MonoBehaviour:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 1336321386}
-  m_Enabled: 1
-  m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: f4688fdb7df04437aeb418b961361dc5, type: 3}
-  m_Name: 
-  m_EditorClassIdentifier: Unity.TextMeshPro::TMPro.TextMeshProUGUI
-  m_Material: {fileID: 0}
-  m_Color: {r: 1, g: 1, b: 1, a: 1}
-  m_RaycastTarget: 1
-  m_RaycastPadding: {x: 0, y: 0, z: 0, w: 0}
-  m_Maskable: 1
-  m_OnCullStateChanged:
-    m_PersistentCalls:
-      m_Calls: []
-  m_text: +1 ENERGY (20 DUST)
-  m_isRightToLeft: 0
-  m_fontAsset: {fileID: 11400000, guid: 8f586378b4e144a9851e7b34d9b748ee, type: 2}
-  m_sharedMaterial: {fileID: 2180264, guid: 8f586378b4e144a9851e7b34d9b748ee, type: 2}
-  m_fontSharedMaterials: []
-  m_fontMaterial: {fileID: 0}
-  m_fontMaterials: []
-  m_fontColor32:
-    serializedVersion: 2
-    rgba: 4281479730
-  m_fontColor: {r: 0.19607843, g: 0.19607843, b: 0.19607843, a: 1}
-  m_enableVertexGradient: 0
-  m_colorMode: 3
-  m_fontColorGradient:
-    topLeft: {r: 1, g: 1, b: 1, a: 1}
-    topRight: {r: 1, g: 1, b: 1, a: 1}
-    bottomLeft: {r: 1, g: 1, b: 1, a: 1}
-    bottomRight: {r: 1, g: 1, b: 1, a: 1}
-  m_fontColorGradientPreset: {fileID: 0}
-  m_spriteAsset: {fileID: 0}
-  m_tintAllSprites: 0
-  m_StyleSheet: {fileID: 0}
-  m_TextStyleHashCode: -1183493901
-  m_overrideHtmlColors: 0
-  m_faceColor:
-    serializedVersion: 2
-    rgba: 4294967295
-  m_fontSize: 24
-  m_fontSizeBase: 24
-  m_fontWeight: 400
-  m_enableAutoSizing: 0
-  m_fontSizeMin: 18
-  m_fontSizeMax: 72
-  m_fontStyle: 1
-  m_HorizontalAlignment: 2
-  m_VerticalAlignment: 512
-  m_textAlignment: 65535
-  m_characterSpacing: 0
-  m_characterHorizontalScale: 1
-  m_wordSpacing: 0
-  m_lineSpacing: 0
-  m_lineSpacingMax: 0
-  m_paragraphSpacing: 0
-  m_charWidthMaxAdj: 0
-  m_TextWrappingMode: 1
-  m_wordWrappingRatios: 0.4
-  m_overflowMode: 0
-  m_linkedTextComponent: {fileID: 0}
-  parentLinkedComponent: {fileID: 0}
-  m_enableKerning: 0
-  m_ActiveFontFeatures: 6e72656b
-  m_enableExtraPadding: 0
-  checkPaddingRequired: 0
-  m_isRichText: 1
-  m_EmojiFallbackSupport: 1
-  m_parseCtrlCharacters: 1
-  m_isOrthographic: 1
-  m_isCullingEnabled: 0
-  m_horizontalMapping: 0
-  m_verticalMapping: 0
-  m_uvLineOffset: 0
-  m_geometrySortingOrder: 0
-  m_IsTextObjectScaleStatic: 0
-  m_VertexBufferAutoSizeReduction: 0
-  m_useMaxVisibleDescender: 1
-  m_pageToDisplay: 1
-  m_margin: {x: 0, y: 0, z: 0, w: 0}
-  m_isUsingLegacyAnimationComponent: 0
-  m_isVolumetricText: 0
-  m_hasFontAssetChanged: 0
-  m_baseMaterial: {fileID: 0}
-  m_maskOffset: {x: 0, y: 0, z: 0, w: 0}
---- !u!222 &1336321389
-CanvasRenderer:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 1336321386}
-  m_CullTransparentMesh: 1
---- !u!1 &1400525869
-GameObject:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  serializedVersion: 6
-  m_Component:
-  - component: {fileID: 1400525870}
-  - component: {fileID: 1400525872}
-  - component: {fileID: 1400525871}
-  m_Layer: 5
-  m_Name: 'Text_Energy '
-  m_TagString: Untagged
-  m_Icon: {fileID: 0}
-  m_NavMeshLayer: 0
-  m_StaticEditorFlags: 0
-  m_IsActive: 1
---- !u!224 &1400525870
-RectTransform:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 1400525869}
-  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
-  m_LocalPosition: {x: 0, y: 0, z: 0}
-  m_LocalScale: {x: 1, y: 1, z: 1}
-  m_ConstrainProportionsScale: 0
-  m_Children: []
-  m_Father: {fileID: 438131836}
-  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
-  m_AnchorMin: {x: 0.5, y: 0.5}
-  m_AnchorMax: {x: 0.5, y: 0.5}
-  m_AnchoredPosition: {x: -400, y: 460}
-  m_SizeDelta: {x: 400, y: 45}
-  m_Pivot: {x: 0.5, y: 0.5}
---- !u!114 &1400525871
-MonoBehaviour:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 1400525869}
-  m_Enabled: 1
-  m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: f4688fdb7df04437aeb418b961361dc5, type: 3}
-  m_Name: 
-  m_EditorClassIdentifier: Unity.TextMeshPro::TMPro.TextMeshProUGUI
-  m_Material: {fileID: 0}
-  m_Color: {r: 1, g: 1, b: 1, a: 1}
-  m_RaycastTarget: 1
-  m_RaycastPadding: {x: 0, y: 0, z: 0, w: 0}
-  m_Maskable: 1
-  m_OnCullStateChanged:
-    m_PersistentCalls:
-      m_Calls: []
-  m_text: 'ENERGY : 5 / 5 (MAX)'
-  m_isRightToLeft: 0
-  m_fontAsset: {fileID: 11400000, guid: 8f586378b4e144a9851e7b34d9b748ee, type: 2}
-  m_sharedMaterial: {fileID: 2180264, guid: 8f586378b4e144a9851e7b34d9b748ee, type: 2}
-  m_fontSharedMaterials: []
-  m_fontMaterial: {fileID: 0}
-  m_fontMaterials: []
-  m_fontColor32:
-    serializedVersion: 2
-    rgba: 4294967295
-  m_fontColor: {r: 1, g: 1, b: 1, a: 1}
-  m_enableVertexGradient: 0
-  m_colorMode: 3
-  m_fontColorGradient:
-    topLeft: {r: 1, g: 1, b: 1, a: 1}
-    topRight: {r: 1, g: 1, b: 1, a: 1}
-    bottomLeft: {r: 1, g: 1, b: 1, a: 1}
-    bottomRight: {r: 1, g: 1, b: 1, a: 1}
-  m_fontColorGradientPreset: {fileID: 0}
-  m_spriteAsset: {fileID: 0}
-  m_tintAllSprites: 0
-  m_StyleSheet: {fileID: 0}
-  m_TextStyleHashCode: -1183493901
-  m_overrideHtmlColors: 0
-  m_faceColor:
-    serializedVersion: 2
-    rgba: 4294967295
-  m_fontSize: 36
-  m_fontSizeBase: 36
-  m_fontWeight: 400
-  m_enableAutoSizing: 0
-  m_fontSizeMin: 18
-  m_fontSizeMax: 72
-  m_fontStyle: 1
-  m_HorizontalAlignment: 2
-  m_VerticalAlignment: 512
-  m_textAlignment: 65535
-  m_characterSpacing: 0
-  m_characterHorizontalScale: 1
-  m_wordSpacing: 0
-  m_lineSpacing: 0
-  m_lineSpacingMax: 0
-  m_paragraphSpacing: 0
-  m_charWidthMaxAdj: 0
-  m_TextWrappingMode: 1
-  m_wordWrappingRatios: 0.4
-  m_overflowMode: 0
-  m_linkedTextComponent: {fileID: 0}
-  parentLinkedComponent: {fileID: 0}
-  m_enableKerning: 0
-  m_ActiveFontFeatures: 6e72656b
-  m_enableExtraPadding: 0
-  checkPaddingRequired: 0
-  m_isRichText: 1
-  m_EmojiFallbackSupport: 1
-  m_parseCtrlCharacters: 1
-  m_isOrthographic: 1
-  m_isCullingEnabled: 0
-  m_horizontalMapping: 0
-  m_verticalMapping: 0
-  m_uvLineOffset: 0
-  m_geometrySortingOrder: 0
-  m_IsTextObjectScaleStatic: 0
-  m_VertexBufferAutoSizeReduction: 0
-  m_useMaxVisibleDescender: 1
-  m_pageToDisplay: 1
-  m_margin: {x: 0, y: 0, z: -18.414062, w: 0}
-  m_isUsingLegacyAnimationComponent: 0
-  m_isVolumetricText: 0
-  m_hasFontAssetChanged: 0
-  m_baseMaterial: {fileID: 0}
-  m_maskOffset: {x: 0, y: 0, z: 0, w: 0}
---- !u!222 &1400525872
-CanvasRenderer:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 1400525869}
-  m_CullTransparentMesh: 1
 --- !u!1 &1400654547
 GameObject:
   m_ObjectHideFlags: 0
@@ -5394,143 +4499,6 @@ RectTransform:
   m_AnchoredPosition: {x: 0, y: 0}
   m_SizeDelta: {x: 0, y: 0}
   m_Pivot: {x: 0.5, y: 0.5}
---- !u!1 &1424306492
-GameObject:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  serializedVersion: 6
-  m_Component:
-  - component: {fileID: 1424306493}
-  - component: {fileID: 1424306495}
-  - component: {fileID: 1424306494}
-  m_Layer: 5
-  m_Name: Text (TMP)
-  m_TagString: Untagged
-  m_Icon: {fileID: 0}
-  m_NavMeshLayer: 0
-  m_StaticEditorFlags: 0
-  m_IsActive: 1
---- !u!224 &1424306493
-RectTransform:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 1424306492}
-  m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
-  m_LocalPosition: {x: 0, y: 0, z: 0}
-  m_LocalScale: {x: 1, y: 1, z: 1}
-  m_ConstrainProportionsScale: 0
-  m_Children: []
-  m_Father: {fileID: 1427361422}
-  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
-  m_AnchorMin: {x: 0, y: 0}
-  m_AnchorMax: {x: 1, y: 1}
-  m_AnchoredPosition: {x: 0, y: 0}
-  m_SizeDelta: {x: 0, y: 0}
-  m_Pivot: {x: 0.5, y: 0.5}
---- !u!114 &1424306494
-MonoBehaviour:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 1424306492}
-  m_Enabled: 1
-  m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: f4688fdb7df04437aeb418b961361dc5, type: 3}
-  m_Name: 
-  m_EditorClassIdentifier: Unity.TextMeshPro::TMPro.TextMeshProUGUI
-  m_Material: {fileID: 0}
-  m_Color: {r: 1, g: 1, b: 1, a: 1}
-  m_RaycastTarget: 1
-  m_RaycastPadding: {x: 0, y: 0, z: 0, w: 0}
-  m_Maskable: 1
-  m_OnCullStateChanged:
-    m_PersistentCalls:
-      m_Calls: []
-  m_text: HIKARI
-  m_isRightToLeft: 0
-  m_fontAsset: {fileID: 11400000, guid: 8f586378b4e144a9851e7b34d9b748ee, type: 2}
-  m_sharedMaterial: {fileID: 2180264, guid: 8f586378b4e144a9851e7b34d9b748ee, type: 2}
-  m_fontSharedMaterials: []
-  m_fontMaterial: {fileID: 0}
-  m_fontMaterials: []
-  m_fontColor32:
-    serializedVersion: 2
-    rgba: 4281479730
-  m_fontColor: {r: 0.19607843, g: 0.19607843, b: 0.19607843, a: 1}
-  m_enableVertexGradient: 0
-  m_colorMode: 3
-  m_fontColorGradient:
-    topLeft: {r: 1, g: 1, b: 1, a: 1}
-    topRight: {r: 1, g: 1, b: 1, a: 1}
-    bottomLeft: {r: 1, g: 1, b: 1, a: 1}
-    bottomRight: {r: 1, g: 1, b: 1, a: 1}
-  m_fontColorGradientPreset: {fileID: 0}
-  m_spriteAsset: {fileID: 0}
-  m_tintAllSprites: 0
-  m_StyleSheet: {fileID: 0}
-  m_TextStyleHashCode: -1183493901
-  m_overrideHtmlColors: 0
-  m_faceColor:
-    serializedVersion: 2
-    rgba: 4294967295
-  m_fontSize: 24
-  m_fontSizeBase: 24
-  m_fontWeight: 400
-  m_enableAutoSizing: 0
-  m_fontSizeMin: 18
-  m_fontSizeMax: 72
-  m_fontStyle: 0
-  m_HorizontalAlignment: 2
-  m_VerticalAlignment: 512
-  m_textAlignment: 65535
-  m_characterSpacing: 0
-  m_characterHorizontalScale: 1
-  m_wordSpacing: 0
-  m_lineSpacing: 0
-  m_lineSpacingMax: 0
-  m_paragraphSpacing: 0
-  m_charWidthMaxAdj: 0
-  m_TextWrappingMode: 1
-  m_wordWrappingRatios: 0.4
-  m_overflowMode: 0
-  m_linkedTextComponent: {fileID: 0}
-  parentLinkedComponent: {fileID: 0}
-  m_enableKerning: 0
-  m_ActiveFontFeatures: 6e72656b
-  m_enableExtraPadding: 0
-  checkPaddingRequired: 0
-  m_isRichText: 1
-  m_EmojiFallbackSupport: 1
-  m_parseCtrlCharacters: 1
-  m_isOrthographic: 1
-  m_isCullingEnabled: 0
-  m_horizontalMapping: 0
-  m_verticalMapping: 0
-  m_uvLineOffset: 0
-  m_geometrySortingOrder: 0
-  m_IsTextObjectScaleStatic: 0
-  m_VertexBufferAutoSizeReduction: 0
-  m_useMaxVisibleDescender: 1
-  m_pageToDisplay: 1
-  m_margin: {x: 0, y: 0, z: 0, w: 0}
-  m_isUsingLegacyAnimationComponent: 0
-  m_isVolumetricText: 0
-  m_hasFontAssetChanged: 0
-  m_baseMaterial: {fileID: 0}
-  m_maskOffset: {x: 0, y: 0, z: 0, w: 0}
---- !u!222 &1424306495
-CanvasRenderer:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 1424306492}
-  m_CullTransparentMesh: 1
 --- !u!1 &1427361421
 GameObject:
   m_ObjectHideFlags: 0
@@ -5561,13 +4529,12 @@ RectTransform:
   m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
-  m_Children:
-  - {fileID: 1424306493}
+  m_Children: []
   m_Father: {fileID: 655331879}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
   m_AnchorMin: {x: 0.5, y: 0.5}
   m_AnchorMax: {x: 0.5, y: 0.5}
-  m_AnchoredPosition: {x: -340, y: 0}
+  m_AnchoredPosition: {x: -158, y: 0}
   m_SizeDelta: {x: 300, y: 330}
   m_Pivot: {x: 0.5, y: 0.5}
 --- !u!114 &1427361423
@@ -6087,7 +5054,7 @@ MonoBehaviour:
   m_OnCullStateChanged:
     m_PersistentCalls:
       m_Calls: []
-  m_text: QUIT
+  m_text: MAIN MENU
   m_isRightToLeft: 0
   m_fontAsset: {fileID: 11400000, guid: 8f586378b4e144a9851e7b34d9b748ee, type: 2}
   m_sharedMaterial: {fileID: 2180264, guid: 8f586378b4e144a9851e7b34d9b748ee, type: 2}
@@ -6114,7 +5081,7 @@ MonoBehaviour:
   m_faceColor:
     serializedVersion: 2
     rgba: 4294967295
-  m_fontSize: 49.2
+  m_fontSize: 35.15
   m_fontSizeBase: 44.6
   m_fontWeight: 400
   m_enableAutoSizing: 1
@@ -6301,7 +5268,7 @@ GameObject:
   - component: {fileID: 1804731416}
   - component: {fileID: 1804731415}
   m_Layer: 5
-  m_Name: 'Button_GoToStageMap '
+  m_Name: Button_GoToStageMap
   m_TagString: Untagged
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
@@ -7063,143 +6030,6 @@ CanvasRenderer:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 2084931710}
   m_CullTransparentMesh: 1
---- !u!1 &2144482985
-GameObject:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  serializedVersion: 6
-  m_Component:
-  - component: {fileID: 2144482986}
-  - component: {fileID: 2144482988}
-  - component: {fileID: 2144482987}
-  m_Layer: 5
-  m_Name: Text (TMP)
-  m_TagString: Untagged
-  m_Icon: {fileID: 0}
-  m_NavMeshLayer: 0
-  m_StaticEditorFlags: 0
-  m_IsActive: 1
---- !u!224 &2144482986
-RectTransform:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 2144482985}
-  m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
-  m_LocalPosition: {x: 0, y: 0, z: 0}
-  m_LocalScale: {x: 1, y: 1, z: 1}
-  m_ConstrainProportionsScale: 0
-  m_Children: []
-  m_Father: {fileID: 916908608}
-  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
-  m_AnchorMin: {x: 0, y: 0}
-  m_AnchorMax: {x: 1, y: 1}
-  m_AnchoredPosition: {x: 0, y: 0}
-  m_SizeDelta: {x: 0, y: 0}
-  m_Pivot: {x: 0.5, y: 0.5}
---- !u!114 &2144482987
-MonoBehaviour:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 2144482985}
-  m_Enabled: 1
-  m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: f4688fdb7df04437aeb418b961361dc5, type: 3}
-  m_Name: 
-  m_EditorClassIdentifier: Unity.TextMeshPro::TMPro.TextMeshProUGUI
-  m_Material: {fileID: 0}
-  m_Color: {r: 1, g: 1, b: 1, a: 1}
-  m_RaycastTarget: 1
-  m_RaycastPadding: {x: 0, y: 0, z: 0, w: 0}
-  m_Maskable: 1
-  m_OnCullStateChanged:
-    m_PersistentCalls:
-      m_Calls: []
-  m_text: 'SHIRO '
-  m_isRightToLeft: 0
-  m_fontAsset: {fileID: 11400000, guid: 8f586378b4e144a9851e7b34d9b748ee, type: 2}
-  m_sharedMaterial: {fileID: 2180264, guid: 8f586378b4e144a9851e7b34d9b748ee, type: 2}
-  m_fontSharedMaterials: []
-  m_fontMaterial: {fileID: 0}
-  m_fontMaterials: []
-  m_fontColor32:
-    serializedVersion: 2
-    rgba: 4281479730
-  m_fontColor: {r: 0.19607843, g: 0.19607843, b: 0.19607843, a: 1}
-  m_enableVertexGradient: 0
-  m_colorMode: 3
-  m_fontColorGradient:
-    topLeft: {r: 1, g: 1, b: 1, a: 1}
-    topRight: {r: 1, g: 1, b: 1, a: 1}
-    bottomLeft: {r: 1, g: 1, b: 1, a: 1}
-    bottomRight: {r: 1, g: 1, b: 1, a: 1}
-  m_fontColorGradientPreset: {fileID: 0}
-  m_spriteAsset: {fileID: 0}
-  m_tintAllSprites: 0
-  m_StyleSheet: {fileID: 0}
-  m_TextStyleHashCode: -1183493901
-  m_overrideHtmlColors: 0
-  m_faceColor:
-    serializedVersion: 2
-    rgba: 4294967295
-  m_fontSize: 24
-  m_fontSizeBase: 24
-  m_fontWeight: 400
-  m_enableAutoSizing: 0
-  m_fontSizeMin: 18
-  m_fontSizeMax: 72
-  m_fontStyle: 0
-  m_HorizontalAlignment: 2
-  m_VerticalAlignment: 512
-  m_textAlignment: 65535
-  m_characterSpacing: 0
-  m_characterHorizontalScale: 1
-  m_wordSpacing: 0
-  m_lineSpacing: 0
-  m_lineSpacingMax: 0
-  m_paragraphSpacing: 0
-  m_charWidthMaxAdj: 0
-  m_TextWrappingMode: 1
-  m_wordWrappingRatios: 0.4
-  m_overflowMode: 0
-  m_linkedTextComponent: {fileID: 0}
-  parentLinkedComponent: {fileID: 0}
-  m_enableKerning: 0
-  m_ActiveFontFeatures: 6e72656b
-  m_enableExtraPadding: 0
-  checkPaddingRequired: 0
-  m_isRichText: 1
-  m_EmojiFallbackSupport: 1
-  m_parseCtrlCharacters: 1
-  m_isOrthographic: 1
-  m_isCullingEnabled: 0
-  m_horizontalMapping: 0
-  m_verticalMapping: 0
-  m_uvLineOffset: 0
-  m_geometrySortingOrder: 0
-  m_IsTextObjectScaleStatic: 0
-  m_VertexBufferAutoSizeReduction: 0
-  m_useMaxVisibleDescender: 1
-  m_pageToDisplay: 1
-  m_margin: {x: 0, y: 0, z: 0, w: 0}
-  m_isUsingLegacyAnimationComponent: 0
-  m_isVolumetricText: 0
-  m_hasFontAssetChanged: 0
-  m_baseMaterial: {fileID: 0}
-  m_maskOffset: {x: 0, y: 0, z: 0, w: 0}
---- !u!222 &2144482988
-CanvasRenderer:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 2144482985}
-  m_CullTransparentMesh: 1
 --- !u!1 &2144543561
 GameObject:
   m_ObjectHideFlags: 0
@@ -7212,7 +6042,7 @@ GameObject:
   - component: {fileID: 2144543564}
   - component: {fileID: 2144543563}
   m_Layer: 5
-  m_Name: 'Text_CombinedStats '
+  m_Name: Text_CombinedStats
   m_TagString: Untagged
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
@@ -7257,9 +6087,7 @@ MonoBehaviour:
   m_OnCullStateChanged:
     m_PersistentCalls:
       m_Calls: []
-  m_text: '
-
-'
+  m_text: STATUS SUMMARY
   m_isRightToLeft: 0
   m_fontAsset: {fileID: 11400000, guid: 8f586378b4e144a9851e7b34d9b748ee, type: 2}
   m_sharedMaterial: {fileID: 2180264, guid: 8f586378b4e144a9851e7b34d9b748ee, type: 2}
@@ -7349,4 +6177,3 @@ SceneRoots:
   - {fileID: 438131836}
   - {fileID: 484000849}
   - {fileID: 66928364}
-  - {fileID: 1000595390}

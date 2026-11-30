@@ -78,6 +78,19 @@ public class CombatSkillPattern_SO : ScriptableObject
     [Header("2. Animation & Timing")]
     [Tooltip("ชื่อ Trigger ใน Animator (เว้นว่างได้หากใช้ Attack/Skill ปกติของตัวละคร)")]
     public string animatorTriggerName = "";
+    [System.NonSerialized] private string cachedTriggerName;
+    [System.NonSerialized] private int cachedTriggerHash;
+
+    public int GetAnimatorTriggerHash()
+    {
+        if (string.IsNullOrEmpty(animatorTriggerName)) return 0;
+        if (!string.Equals(cachedTriggerName, animatorTriggerName, System.StringComparison.Ordinal))
+        {
+            cachedTriggerName = animatorTriggerName;
+            cachedTriggerHash = Animator.StringToHash(animatorTriggerName);
+        }
+        return cachedTriggerHash;
+    }
     public float animatorSpeedMultiplier = 1.0f;
     [Tooltip("เวลาก่อนยิงจริง เช่น เส้นเล็งแจ้งเตือน (Telegraph) หรือจังหวะลอยชาร์จ (Delayed Homing)")]
     public float windupOrDelayDuration = 0.25f;
@@ -112,7 +125,10 @@ public class CombatSkillPattern_SO : ScriptableObject
     public float dashDistance = 7.5f;
 
     [Header("5. Damage, Impact & Sub-Pattern")]
+    [Tooltip("Total damage multiplier (for Beams/Zones when splitDamageAcrossDuration=true, or per-hit multiplier for Projectiles).")]
     public float directDamageMultiplier = 1.0f;
+    [Tooltip("For multi-tick Beams & Zones: if true, directDamageMultiplier is the TOTAL burst over activeDuration (automatically split evenly across ticks).")]
+    public bool splitDamageAcrossDuration = true;
     public float splashDamageMultiplier = 0.55f;
     public float splashRadius = 2.6f;
     public float collisionRadius = 0.32f;

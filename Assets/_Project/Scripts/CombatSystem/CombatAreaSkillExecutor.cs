@@ -24,7 +24,7 @@ public class CombatAreaSkillExecutor : MonoBehaviour
     private int eruptionIndex;
     private Vector3 startPos;
     private Vector3 forwardDir;
-    private GameObject activeZoneVfx;
+    private PooledVFXInstance activeZoneVfx;
     private Action<CombatAreaSkillExecutor> returnToPoolCallback;
 
     public void Launch(
@@ -58,6 +58,7 @@ public class CombatAreaSkillExecutor : MonoBehaviour
         elapsed = 0f;
         tickTimer = 0f;
         eruptionIndex = 0;
+        hasSpawnedShockwaveVfx = false;
         hitSet.Clear();
         isRunning = true;
 
@@ -70,8 +71,20 @@ public class CombatAreaSkillExecutor : MonoBehaviour
 
             if (pattern.mainBodyVFXPrefab != null)
             {
-                activeZoneVfx = Instantiate(pattern.mainBodyVFXPrefab, poolPos, Quaternion.identity, transform);
-                activeZoneVfx.transform.localScale *= Mathf.Max(0.2f, pattern.visualScale);
+                activeZoneVfx = UniversalVFXManager.SpawnPooledVFX(
+                    pattern.mainBodyVFXPrefab,
+                    poolPos,
+                    Quaternion.identity,
+                    Mathf.Max(0.2f, pattern.visualScale),
+                    VFXFollowMode.FollowPositionOnly,
+                    transform,
+                    transform,
+                    Vector3.zero,
+                    Quaternion.identity,
+                    false,
+                    Mathf.Max(0.5f, pattern.activeDuration + 0.15f),
+                    "ZoneAoEPool",
+                    true);
             }
             else
             {
@@ -143,6 +156,8 @@ public class CombatAreaSkillExecutor : MonoBehaviour
     }
 
     // 2. Shockwave / Expanding Ring: วงคลื่นกลวงขยายออกรอบทิศ (กระโดดข้ามได้!)
+    private bool hasSpawnedShockwaveVfx;
+
     private void UpdateShockwaveRing()
     {
         float duration = Mathf.Max(0.25f, activePattern.activeDuration);
@@ -150,8 +165,9 @@ public class CombatAreaSkillExecutor : MonoBehaviour
         float outerRadius = Mathf.Lerp(0.6f, Mathf.Max(2.0f, activePattern.areaMaxRadius), t);
         float innerRadius = Mathf.Max(0f, outerRadius - Mathf.Max(0.4f, activePattern.ringThickness));
 
-        if (elapsed <= Time.deltaTime * 1.5f)
+        if (!hasSpawnedShockwaveVfx)
         {
+            hasSpawnedShockwaveVfx = true;
             UniversalVFXManager.SpawnAtPoint(
                 VFXEventType.GroundShockwave,
                 startPos,
@@ -178,10 +194,11 @@ public class CombatAreaSkillExecutor : MonoBehaviour
             float flatDist = flatDelta.magnitude;
             if (flatDist < innerRadius || flatDist > outerRadius) continue;
 
-            IDamageable dmg = col.GetComponentInParent<IDamageable>() ?? col.GetComponent<IDamageable>();
+            IDamageable dmg = col.GetComponentInParent<IDamageable>();
+            if (dmg == null) dmg = col.GetComponent<IDamageable>();
             if (dmg != null && !dmg.IsDead && hitSet.Add(dmg))
             {
-                dmg.TakeDamage(baseDamage, col.ClosestPoint(startPos));
+                DealAreaDamage(dmg, baseDamage, SafeClosestPoint(col, startPos), startPos);
             }
         }
 
@@ -255,21 +272,48 @@ public class CombatAreaSkillExecutor : MonoBehaviour
 
     private void DealSphereDamage(Vector3 center, float radius, float dmgAmount, bool oncePerCast)
     {
+        // Always deduplicate per-call via hitSet so multi-collider enemies never take multiplied damage on Zone/Eruption ticks!
+        if (!oncePerCast)
+        {
+            hitSet.Clear();
+        }
+
         int count = Physics.OverlapSphereNonAlloc(center, radius, overlapBuffer, targetLayers);
         for (int i = 0; i < count; i++)
         {
             Collider col = overlapBuffer[i];
             if (col == null || IsFriendly(col)) continue;
 
-            IDamageable dmg = col.GetComponentInParent<IDamageable>() ?? col.GetComponent<IDamageable>();
-            if (dmg != null && !dmg.IsDead)
+            IDamageable dmg = col.GetComponentInParent<IDamageable>();
+            if (dmg == null) dmg = col.GetComponent<IDamageable>();
+            if (dmg != null && !dmg.IsDead && hitSet.Add(dmg))
             {
-                if (!oncePerCast || hitSet.Add(dmg))
-                {
-                    dmg.TakeDamage(dmgAmount, col.ClosestPoint(center));
-                }
+                DealAreaDamage(dmg, dmgAmount, SafeClosestPoint(col, center), center);
             }
         }
+    }
+
+    private static Vector3 SafeClosestPoint(Collider col, Vector3 point)
+    {
+        if (col == null) return point;
+        if (col is BoxCollider || col is SphereCollider || col is CapsuleCollider ||
+            (col is MeshCollider meshCol && meshCol.convex))
+        {
+            return col.ClosestPoint(point);
+        }
+        return col.bounds.ClosestPoint(point);
+    }
+
+    private void DealAreaDamage(IDamageable target, float amount, Vector3 hitPoint, Vector3 origin)
+    {
+        AttackKind kind = isEnemySkill ? AttackKind.EnemyAoE : AttackKind.Skill;
+        DefenseFlags flags = isEnemySkill ? DefenseFlags.Blockable : DefenseFlags.None;
+        DamageInfo info = DamageInfo.CreateBasic(amount, hitPoint, casterObj, 1f, kind, flags);
+        info.attackOrigin = origin;
+        Vector3 dir = hitPoint - origin;
+        dir.y = 0f;
+        if (dir.sqrMagnitude > 0.0001f) info.attackDirection = dir.normalized;
+        target.ReceiveDamage(in info);
     }
 
     private bool IsFriendly(Collider col)
@@ -300,7 +344,7 @@ public class CombatAreaSkillExecutor : MonoBehaviour
         isRunning = false;
         if (activeZoneVfx != null)
         {
-            Destroy(activeZoneVfx);
+            activeZoneVfx.ForceStopAndReturn();
             activeZoneVfx = null;
         }
 
@@ -311,6 +355,15 @@ public class CombatAreaSkillExecutor : MonoBehaviour
         else
         {
             Destroy(gameObject);
+        }
+    }
+
+    private void OnDisable()
+    {
+        if (activeZoneVfx != null)
+        {
+            activeZoneVfx.ForceStopAndReturn();
+            activeZoneVfx = null;
         }
     }
 }

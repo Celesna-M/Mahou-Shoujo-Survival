@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using TMPro;
 using UnityEngine;
+using UnityEngine.EventSystems;
 using UnityEngine.UI;
 #if ENABLE_INPUT_SYSTEM
 using UnityEngine.InputSystem;
@@ -47,7 +48,17 @@ public class VNManager : MonoBehaviour
     private Action onDialogueFinishedCallback;
     private Coroutine typingCoroutine;
 
+    private static int lastVNFinishedFrame = -100;
+
     public bool IsPlayingVN => isPlayingVN;
+    public static bool WasFinishedThisFrame => Time.frameCount == lastVNFinishedFrame;
+
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+    private static void ResetStatics()
+    {
+        Instance = null;
+        lastVNFinishedFrame = -100;
+    }
 
     private void Awake()
     {
@@ -116,40 +127,118 @@ public class VNManager : MonoBehaviour
         autoTimer = 0f;
         onDialogueFinishedCallback = onFinished;
 
+        // Clear any portraits from a prior dialogue so stale sprites never bleed across stages
+        if (leftPlayerPortrait != null)
+        {
+            leftPlayerPortrait.sprite = null;
+            leftPlayerPortrait.gameObject.SetActive(false);
+        }
+        if (rightNpcOrBossPortrait != null)
+        {
+            rightNpcOrBossPortrait.sprite = null;
+            rightNpcOrBossPortrait.gameObject.SetActive(false);
+        }
+
         if (vnRootPanel != null)
         {
             vnRootPanel.SetActive(true);
             vnRootPanel.transform.SetAsLastSibling();
         }
 
+        if (EventSystem.current != null && nextAdvanceButton != null)
+        {
+            EventSystem.current.SetSelectedGameObject(nextAdvanceButton.gameObject);
+        }
+
         UpdateAutoLabel();
 
-        // Pause gameplay physics while reading VN and unlock cursor
+        // Pause gameplay physics while reading VN and unlock cursor via CursorFocusService
         Time.timeScale = 0f;
-        Cursor.lockState = CursorLockMode.None;
-        Cursor.visible = true;
+        CursorFocusService.SetVNState(true);
 
         ShowCurrentLine();
+    }
+
+    /// <summary>
+    /// Immediately cancels active VN dialogue without invoking completion callbacks (e.g. player died or scene unloading).
+    /// </summary>
+    public void ForceCancelDialogue()
+    {
+        if (typingCoroutine != null)
+        {
+            StopCoroutine(typingCoroutine);
+            typingCoroutine = null;
+        }
+        if (dialogueBodyText != null)
+        {
+            dialogueBodyText.maxVisibleCharacters = int.MaxValue;
+        }
+
+        bool wasPlaying = isPlayingVN;
+        isPlayingVN = false;
+        isTypingLine = false;
+        isAutoMode = false;
+        onDialogueFinishedCallback = null;
+
+        if (vnRootPanel != null)
+            vnRootPanel.SetActive(false);
+
+        if (wasPlaying)
+        {
+            CursorFocusService.SetVNState(false);
+            if (!CursorFocusService.IsPauseOpen && !CursorFocusService.IsEndScreenActive)
+            {
+                Time.timeScale = 1.0f;
+            }
+        }
+    }
+
+    private void OnEnable()
+    {
+        PlayerInputReader.OnUIAdvancePressedGlobal += HandleGlobalAdvance;
+    }
+
+    private void OnDisable()
+    {
+        PlayerInputReader.OnUIAdvancePressedGlobal -= HandleGlobalAdvance;
+        ForceCancelDialogue();
+    }
+
+    private void OnDestroy()
+    {
+        PlayerInputReader.OnUIAdvancePressedGlobal -= HandleGlobalAdvance;
+        ForceCancelDialogue();
+        if (Instance == this) Instance = null;
+    }
+
+    private void HandleGlobalAdvance()
+    {
+        if (isPlayingVN) OnAdvanceClicked();
     }
 
     private void Update()
     {
         if (!isPlayingVN) return;
 
-        bool advancePressed = false;
+        // Fallback polling only when PlayerInputReader is not active in the scene
+        if (PlayerInputReader.ActiveInstance == null)
+        {
+            bool advancePressed = false;
 #if ENABLE_INPUT_SYSTEM
-        if (Keyboard.current != null && (Keyboard.current.spaceKey.wasPressedThisFrame || Keyboard.current.enterKey.wasPressedThisFrame))
-            advancePressed = true;
+            if (Keyboard.current != null && (Keyboard.current.spaceKey.wasPressedThisFrame || Keyboard.current.enterKey.wasPressedThisFrame))
+                advancePressed = true;
+            else if (Gamepad.current != null && Gamepad.current.buttonSouth.wasPressedThisFrame)
+                advancePressed = true;
 #endif
 #if ENABLE_LEGACY_INPUT_MANAGER
-        if (Input.GetKeyDown(KeyCode.Space) || Input.GetKeyDown(KeyCode.Return))
-            advancePressed = true;
+            if (Input.GetKeyDown(KeyCode.Space) || Input.GetKeyDown(KeyCode.Return))
+                advancePressed = true;
 #endif
-
-        if (advancePressed)
-        {
-            OnAdvanceClicked();
-            return;
+            if (advancePressed)
+            {
+                OnAdvanceClicked();
+                return;
+            }
         }
 
         if (isAutoMode && !isTypingLine)
@@ -177,7 +266,10 @@ public class VNManager : MonoBehaviour
             }
             isTypingLine = false;
             if (dialogueBodyText != null)
+            {
                 dialogueBodyText.text = fullCurrentLineText;
+                dialogueBodyText.maxVisibleCharacters = int.MaxValue;
+            }
             autoTimer = 0f;
         }
         else
@@ -271,32 +363,49 @@ public class VNManager : MonoBehaviour
         autoTimer = 0f;
 
         if (typingCoroutine != null)
+        {
             StopCoroutine(typingCoroutine);
-        typingCoroutine = StartCoroutine(TypewriterRoutine(fullCurrentLineText));
+            typingCoroutine = null;
+        }
+        if (isActiveAndEnabled)
+        {
+            typingCoroutine = StartCoroutine(TypewriterRoutine(fullCurrentLineText));
+        }
+        else if (dialogueBodyText != null)
+        {
+            dialogueBodyText.text = fullCurrentLineText;
+            dialogueBodyText.maxVisibleCharacters = int.MaxValue;
+            isTypingLine = false;
+        }
     }
+
+    private WaitForSecondsRealtime cachedCharWait;
+    private float cachedCharWaitInterval = -1f;
 
     private IEnumerator TypewriterRoutine(string text)
     {
         isTypingLine = true;
-        if (dialogueBodyText != null)
-            dialogueBodyText.text = "";
-
-        for (int i = 0; i < text.Length; i++)
+        float interval = Mathf.Max(0.005f, charTypeInterval);
+        if (cachedCharWait == null || !Mathf.Approximately(cachedCharWaitInterval, interval))
         {
-            if (text[i] == '<')
-            {
-                int closeIdx = text.IndexOf('>', i);
-                if (closeIdx != -1) i = closeIdx;
-            }
-
-            if (dialogueBodyText != null)
-                dialogueBodyText.text = text.Substring(0, i + 1);
-
-            yield return new WaitForSecondsRealtime(Mathf.Max(0.005f, charTypeInterval));
+            cachedCharWait = new WaitForSecondsRealtime(interval);
+            cachedCharWaitInterval = interval;
         }
 
         if (dialogueBodyText != null)
+        {
             dialogueBodyText.text = text;
+            dialogueBodyText.ForceMeshUpdate();
+            int totalVisible = dialogueBodyText.textInfo.characterCount;
+            dialogueBodyText.maxVisibleCharacters = 0;
+
+            for (int i = 1; i <= totalVisible; i++)
+            {
+                dialogueBodyText.maxVisibleCharacters = i;
+                yield return cachedCharWait;
+            }
+            dialogueBodyText.maxVisibleCharacters = int.MaxValue;
+        }
 
         isTypingLine = false;
         typingCoroutine = null;
@@ -310,14 +419,19 @@ public class VNManager : MonoBehaviour
             typingCoroutine = null;
         }
 
+        lastVNFinishedFrame = Time.frameCount;
         isPlayingVN = false;
         isTypingLine = false;
         isAutoMode = false;
+
+        if (dialogueBodyText != null)
+            dialogueBodyText.maxVisibleCharacters = int.MaxValue;
 
         if (vnRootPanel != null)
             vnRootPanel.SetActive(false);
 
         Time.timeScale = 1.0f;
+        CursorFocusService.SetVNState(false);
 
         Action cb = onDialogueFinishedCallback;
         onDialogueFinishedCallback = null;
@@ -328,16 +442,19 @@ public class VNManager : MonoBehaviour
     {
         if (vnRootPanel != null && dialogueBodyText != null) return;
 
-        Canvas canvas = FindAnyObjectByType<Canvas>();
-        if (canvas == null)
-        {
-            GameObject cObj = new GameObject("VN_RuntimeCanvas");
-            canvas = cObj.AddComponent<Canvas>();
-            canvas.renderMode = RenderMode.ScreenSpaceOverlay;
-            canvas.sortingOrder = 100;
-            cObj.AddComponent<CanvasScaler>();
-            cObj.AddComponent<GraphicRaycaster>();
-        }
+        // Always create a dedicated high-priority VN_RuntimeCanvas so we never accidentally parent
+        // under [LockOn_ReticleCanvas] (which has no GraphicRaycaster and lower sortingOrder).
+        GameObject cObj = new GameObject("VN_RuntimeCanvas");
+        Canvas canvas = cObj.AddComponent<Canvas>();
+        canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+        canvas.sortingOrder = 100;
+
+        CanvasScaler scaler = cObj.AddComponent<CanvasScaler>();
+        scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+        scaler.referenceResolution = new Vector2(1920f, 1080f);
+        scaler.matchWidthOrHeight = 0.5f;
+
+        cObj.AddComponent<GraphicRaycaster>();
 
         vnRootPanel = new GameObject("VN_OverlayPanel");
         vnRootPanel.transform.SetParent(canvas.transform, false);
@@ -375,6 +492,7 @@ public class VNManager : MonoBehaviour
         speakerNameText.fontSize = 26f;
         speakerNameText.fontStyle = FontStyles.Bold;
         speakerNameText.color = new Color(1f, 0.65f, 0.85f, 1f);
+        speakerNameText.raycastTarget = false;
 
         // Dialogue Body
         GameObject bodyGo = new GameObject("DialogueBodyText");
@@ -387,6 +505,7 @@ public class VNManager : MonoBehaviour
         dialogueBodyText = bodyGo.AddComponent<TextMeshProUGUI>();
         dialogueBodyText.fontSize = 22f;
         dialogueBodyText.color = Color.white;
+        dialogueBodyText.raycastTarget = false;
 
         // Skip Button (Top-Right of Box)
         skipButton = CreateSmallButton(box.transform, "SkipButton", "SKIP >>", new Vector2(0.84f, 0.75f), new Vector2(0.97f, 0.94f), out _);
@@ -423,6 +542,7 @@ public class VNManager : MonoBehaviour
         txt.fontSize = 16f;
         txt.alignment = TextAlignmentOptions.Center;
         txt.color = Color.white;
+        txt.raycastTarget = false;
 
         return btn;
     }

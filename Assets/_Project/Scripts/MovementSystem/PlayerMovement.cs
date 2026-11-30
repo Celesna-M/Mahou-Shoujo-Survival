@@ -1,58 +1,68 @@
+using System;
 using UnityEngine;
-#if ENABLE_INPUT_SYSTEM
-using UnityEngine.InputSystem;
-#endif
 
 /// <summary>
-/// PlayerMovement (Anti-Fall-Through-Map Edition)
-/// - Removed OnControllerColliderHit downward push that caused the player to fall through the floor when hit by enemies.
-/// - Added Ground Floor Safety Clamp (lockMinGroundHeight) so the player can NEVER be pushed under the map by enemy attacks!
-/// - Respects the exact CharacterController collider settings configured in the Inspector.
+/// MovementSystem: Build-Proof Third-Person Player Movement & Dodge Controller (Zero-GC Hot Path).
+/// - Unified input via PlayerInputReader (full KB+M & Gamepad analog walk/run magnitude support).
+/// - Frame-rate-independent rotation smoothing (1 - Exp(-k * dt)) and smooth combat displacement (lunge/knockback).
+/// - Removed LateUpdate SphereCast camera fighting (CinemachineDeoccluder & CM_LockOn AvoidObstacles handle walls cleanly).
+/// - Safe ground-check fall rescue (supports ramps & multi-level arenas without invisible flat floor planes).
 /// </summary>
-[DefaultExecutionOrder(2000)]
+[DefaultExecutionOrder(-50)]
 [RequireComponent(typeof(CharacterController))]
 public class PlayerMovement : MonoBehaviour
 {
-        [Header("3-Character Visual Model Switcher (ลากโมเดล 3 ตัวละครมาใส่ได้ ถ้าเว้นว่างจะใช้โมเดลหลักตัวเดียว)")]
-    [Tooltip("Element 0 = Hikari (ประชิด), Element 1 = Akane (ทำลายเกราะ), Element 2 = Shiro (เวทระยะไกล)")]
+    [Header("Legacy Visual Switcher (Optional — Prefer PlayerCharacterLoader)")]
+    [Tooltip("Element 0 = Hikari, Element 1 = Akane, Element 2 = Shiro (leave empty when using PlayerCharacterLoader).")]
     [SerializeField] private GameObject[] characterVisualModels;
 
     [Header("Movement Settings")]
+    [Tooltip("Base locomotion run speed in meters/sec.")]
     [SerializeField] private float moveSpeed = 5.0f;
+    [Tooltip("Free-look character turn smoothing time (seconds).")]
     [SerializeField] private float rotationSmoothTime = 0.08f;
+    [Tooltip("Lock-on strafe facing exponential smoothing speed.")]
+    [SerializeField] private float lockOnFacingSpeed = 15f;
+    [Tooltip("Animator float damping time (seconds) for smooth HoYoverse start/stop locomotion inertia.")]
+    [SerializeField] private float animatorMoveDampTime = 0.08f;
 
-    [Header("1. Anti-Fall-Through-Map Protection (กันตกแมพเวลามอนตี)")]
-    [Tooltip("Prevents the player's Y position from ever being pushed below the starting floor height when enemies attack")]
+    [Header("1. Anti-Fall-Through-Map Safety")]
+    [Tooltip("Rescues the player if pushed below the kill-plane / floor void without blocking ramps or stairs.")]
     [SerializeField] private bool preventFallingThroughMap = true;
-    [SerializeField] private float floorHeightTolerance = 0.05f;
+    [Tooltip("Maximum vertical drop below last safe grounded Y with no floor detected before snapping back.")]
+    [SerializeField] private float voidRescueDropThreshold = 6.0f;
+    [SerializeField] private LayerMask groundSafetyLayers;
 
-    [Header("2. Camera Anti-Clipping (Prevent Camera Going Through Scene/Walls)")]
-    [SerializeField] private bool enableCameraAntiClip = true;
-    [SerializeField] private float cameraPivotHeight = 1.45f;
-    [SerializeField] private float cameraCollisionRadius = 0.28f;
-    [SerializeField] private float minCameraDistance = 0.55f;
-    [SerializeField] private LayerMask cameraCollisionLayers;
-
-    [Header("Dodge & I-Frame Settings")]
+    [Header("2. Dodge & Perfect-Dodge I-Frame Settings")]
     [SerializeField] private float dodgeSpeed = 14f;
     [SerializeField] private float dodgeDuration = 0.35f;
-    [SerializeField] private float iFrameDuration = 0.2f;
+    [SerializeField] private float iFrameDuration = 0.22f;
     [SerializeField] private float dodgeStaminaCost = 20f;
     [SerializeField] private float dodgeCooldown = 0.2f;
 
-    [Header("Gravity")]
-    [SerializeField] private float downwardForce = -3.5f;
+    [Header("2.1 Dash & Movement Wall Safety")]
+    [Tooltip("Layers checked by forward CapsuleCast during Dash and Combat Lunges (defaults to Default | Ground | Obstacle / all non-Player/Enemy/UI layers when empty).")]
+    [SerializeField] private LayerMask dashWallLayers;
+    [Tooltip("Stop-distance skin (meters) kept short of any solid wall hit by the forward dash CapsuleCast.")]
+    [Min(0.02f)] [SerializeField] private float dashWallStopSkin = 0.12f;
+    [Tooltip("Surface normals with normal.y below this threshold are treated as blocking walls rather than walkable floor slopes.")]
+    [Range(0.2f, 0.9f)] [SerializeField] private float wallNormalMaxY = 0.65f;
 
-    [Header("References")]
+    [Header("3. Gravity")]
+    [SerializeField] private float gravityAcceleration = -24f;
+    [SerializeField] private float maxFallSpeed = -18f;
+
+    [Header("4. References")]
     [SerializeField] private Transform cameraTransform;
     [SerializeField] private Animator animator;
 
     private CharacterController controller;
+    private PlayerInputReader inputReader;
     private PlayerStamina stamina;
     private PlayerLockOn playerLockOn;
     private PlayerCombat playerCombat;
+    private PlayerHealth playerHealth;
     private PlayerStateMachine stateMachine;
-    private InputSystem_Actions inputActions;
 
     private Vector2 moveInput;
     private bool isDodging;
@@ -60,38 +70,90 @@ public class PlayerMovement : MonoBehaviour
     private float cooldownTimer;
     private Vector3 dodgeDirection;
     private float verticalVelocity;
-    private float currentVelocity;
+    private float currentYawVelocity;
     private bool externalInvincible;
-    private float initialGroundY;
+    private float lastSafeGroundY;
+    private Vector3 lastSafePosition;
+    private bool isGroundedCached = true;
+    private float moveSpeedMultiplier = 1.0f;
 
-    public bool IsInvincible => externalInvincible || (isDodging && (dodgeDuration - dodgeTimer) <= iFrameDuration);
+    // Pre-allocated hit buffer for Zero-GC forward dash/displacement wall CapsuleCast
+    private readonly RaycastHit[] dashWallHits = new RaycastHit[16];
+
+    // Smooth combat displacement (e.g., melee lunge / counter dash)
+    private Vector3 pendingDisplacementDir;
+    private float pendingDisplacementSpeed;
+    private float pendingDisplacementTimer;
+
+    public static event Action<Transform> OnPlayerSpawned;
+
+    public bool IsInvincible => externalInvincible || (isDodging && DodgeElapsed <= iFrameDuration);
     public bool IsDodging => isDodging;
+    public float DodgeElapsed => isDodging ? Mathf.Max(0f, dodgeDuration - dodgeTimer) : float.MaxValue;
+    public float DodgeDuration => dodgeDuration;
+    public float IFrameDuration => iFrameDuration;
     public bool CanMove { get; set; } = true;
+    public float MoveSpeedMultiplier
+    {
+        get => moveSpeedMultiplier;
+        set => moveSpeedMultiplier = Mathf.Clamp(value, 0.1f, 2.0f);
+    }
+
     public Vector2 MoveInput => moveInput;
     public bool IsMoving => CanMove && !isDodging && moveInput.sqrMagnitude >= 0.01f;
-
-    public bool IsGrounded => true;
+    public bool IsGrounded => isGroundedCached;
     public Animator Animator => animator;
-    public InputSystem_Actions InputActions => inputActions;
+    public InputSystem_Actions InputActions => inputReader != null ? inputReader.RawActions : null;
+    public PlayerInputReader InputReader => inputReader;
+
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+    private static void ResetStatics()
+    {
+        OnPlayerSpawned = null;
+    }
+
+    public void SetCameraTransform(Transform camTransform)
+    {
+        if (camTransform != null)
+        {
+            cameraTransform = camTransform;
+        }
+    }
+
+    public void ConfigureCharacterStats(Animator targetAnimator, float targetMoveSpeed)
+    {
+        if (targetAnimator != null)
+        {
+            animator = targetAnimator;
+            animator.applyRootMotion = false;
+        }
+        if (targetMoveSpeed > 0.1f)
+        {
+            moveSpeed = targetMoveSpeed;
+        }
+    }
 
     private void Awake()
     {
         controller = GetComponent<CharacterController>();
+        inputReader = GetOrAddComponent<PlayerInputReader>();
         stamina = GetComponent<PlayerStamina>();
         playerLockOn = GetComponent<PlayerLockOn>();
         playerCombat = GetComponent<PlayerCombat>();
-        stateMachine = GetComponent<PlayerStateMachine>() ?? gameObject.AddComponent<PlayerStateMachine>();
-        inputActions = new InputSystem_Actions();
+        playerHealth = GetComponent<PlayerHealth>();
+        stateMachine = GetOrAddComponent<PlayerStateMachine>();
 
         if (animator == null)
             animator = GetComponentInChildren<Animator>(true);
 
-        if (cameraTransform == null && Camera.main != null)
+        if (PersistentPlayerCameraRig.Instance != null && PersistentPlayerCameraRig.Instance.MainCamera != null)
+            cameraTransform = PersistentPlayerCameraRig.Instance.MainCamera.transform;
+        else if (cameraTransform == null && Camera.main != null)
             cameraTransform = Camera.main.transform;
 
         if (GameProgressionManager.Instance != null)
         {
-            if (GameProgressionManager.Instance.HasSelectedCharacter)
+            if (GameProgressionManager.Instance.HasSelectedCharacter && GameProgressionManager.Instance.SelectedCharacterMoveSpeed > 0.1f)
             {
                 moveSpeed = GameProgressionManager.Instance.SelectedCharacterMoveSpeed;
             }
@@ -101,20 +163,36 @@ public class PlayerMovement : MonoBehaviour
             }
         }
 
-        if (cameraCollisionLayers.value == 0)
+        if (controller != null)
         {
-            cameraCollisionLayers = ~LayerMask.GetMask("Player", "Enemy", "Ignore Raycast", "UI");
+            controller.detectCollisions = true;
+        }
+
+        if (groundSafetyLayers.value == 0)
+        {
+            groundSafetyLayers = ~LayerMask.GetMask("Player", "Enemy", "Ignore Raycast", "UI");
+        }
+
+        if (dashWallLayers.value == 0)
+        {
+            dashWallLayers = ~LayerMask.GetMask("Player", "Enemy", "Ignore Raycast", "UI");
         }
 
         if (animator != null && animator.applyRootMotion)
             animator.applyRootMotion = false;
 
-        initialGroundY = transform.position.y;
+        lastSafeGroundY = transform.position.y;
+        lastSafePosition = transform.position;
         ActivateSelectedCharacterVisualModel();
         IgnoreSelfCollisions();
     }
 
-    
+    private T GetOrAddComponent<T>() where T : Component
+    {
+        T comp = GetComponent<T>();
+        return comp != null ? comp : gameObject.AddComponent<T>();
+    }
+
     private void ActivateSelectedCharacterVisualModel()
     {
         if (characterVisualModels == null || characterVisualModels.Length == 0) return;
@@ -143,10 +221,7 @@ public class PlayerMovement : MonoBehaviour
                 if (active)
                 {
                     Animator modelAnim = characterVisualModels[i].GetComponentInChildren<Animator>(true);
-                    if (modelAnim != null)
-                    {
-                        animator = modelAnim;
-                    }
+                    if (modelAnim != null) animator = modelAnim;
                 }
             }
         }
@@ -157,8 +232,9 @@ public class PlayerMovement : MonoBehaviour
         if (controller == null) return;
 
         Collider[] myColliders = GetComponentsInChildren<Collider>(true);
-        foreach (var col in myColliders)
+        for (int i = 0; i < myColliders.Length; i++)
         {
+            Collider col = myColliders[i];
             if (col != null && col != controller && !col.isTrigger)
             {
                 Physics.IgnoreCollision(controller, col, true);
@@ -166,179 +242,336 @@ public class PlayerMovement : MonoBehaviour
         }
     }
 
+    private void Start()
+    {
+        OnPlayerSpawned?.Invoke(transform);
+    }
+
     private void OnEnable()
     {
-        if (inputActions != null)
+        if (inputReader != null)
         {
-            inputActions.Player.Enable();
-            inputActions.Player.Dodge.performed += OnDodgePerformed;
+            inputReader.OnDodgePressed += HandleDodgeRequested;
         }
     }
 
     private void OnDisable()
     {
-        if (inputActions != null)
+        if (inputReader != null)
         {
-            inputActions.Player.Dodge.performed -= OnDodgePerformed;
-            inputActions.Player.Disable();
+            inputReader.OnDodgePressed -= HandleDodgeRequested;
         }
+        isDodging = false;
+        pendingDisplacementTimer = 0f;
     }
 
-    private void OnDestroy()
+    private void HandleDodgeRequested()
     {
-        inputActions?.Dispose();
+        PerformDodge();
     }
 
     private void Update()
     {
-        if (BattleHUD.Instance != null && BattleHUD.Instance.IsSettingsOpen)
-            return;
-
-        if (playerCombat != null && playerCombat.IsUsingSkill)
+        if (Time.timeScale <= 0.01f) return;
+        if (!CursorFocusService.IsGameplayInputAllowed)
         {
-            ClampAboveGroundFloor();
+            moveInput = Vector2.zero;
             UpdateAnimatorParameters(Vector3.zero);
             return;
         }
 
-        if (inputActions != null)
-            moveInput = inputActions.Player.Move.ReadValue<Vector2>();
-
-#if ENABLE_INPUT_SYSTEM
-        if (moveInput.sqrMagnitude < 0.01f && Keyboard.current != null)
+        if (playerHealth != null && playerHealth.IsDead)
         {
-            float h = 0f, v = 0f;
-            if (Keyboard.current.wKey.isPressed || Keyboard.current.upArrowKey.isPressed) v += 1f;
-            if (Keyboard.current.sKey.isPressed || Keyboard.current.downArrowKey.isPressed) v -= 1f;
-            if (Keyboard.current.dKey.isPressed || Keyboard.current.rightArrowKey.isPressed) h += 1f;
-            if (Keyboard.current.aKey.isPressed || Keyboard.current.leftArrowKey.isPressed) h -= 1f;
-            Vector2 raw = new Vector2(h, v);
-            if (raw.sqrMagnitude > 0.01f) moveInput = raw.normalized;
+            moveInput = Vector2.zero;
+            UpdateAnimatorParameters(Vector3.zero);
+            return;
         }
-
-        if (Keyboard.current != null && (Keyboard.current.leftShiftKey.wasPressedThisFrame || Keyboard.current.spaceKey.wasPressedThisFrame))
-        {
-            PerformDodge();
-        }
-        else if (Gamepad.current != null && Gamepad.current.buttonEast.wasPressedThisFrame)
-        {
-            PerformDodge();
-        }
-#endif
-
-#if ENABLE_LEGACY_INPUT_MANAGER
-        if (moveInput.sqrMagnitude < 0.01f)
-        {
-            float h = Input.GetAxisRaw("Horizontal");
-            float v = Input.GetAxisRaw("Vertical");
-            Vector2 raw = new Vector2(h, v);
-            if (raw.sqrMagnitude > 0.01f) moveInput = raw.normalized;
-        }
-
-        if (Input.GetKeyDown(KeyCode.LeftShift) || Input.GetKeyDown(KeyCode.Space))
-        {
-            PerformDodge();
-        }
-#endif
 
         if (cooldownTimer > 0f)
             cooldownTimer -= Time.deltaTime;
 
-        Vector3 horizontalVelocity = Vector3.zero;
+        // Check buffered dodge (allows crisp dodge-cancel right as HitStagger escape or Attack window opens)
+        if (inputReader != null && inputReader.HasBufferedDodge && !isDodging && cooldownTimer <= 0f)
+        {
+            if (TryPerformDodge())
+            {
+                inputReader.ConsumeBufferedDodge();
+            }
+        }
 
+        if (playerCombat != null && playerCombat.IsUsingSkill)
+        {
+            moveInput = Vector2.zero;
+            ApplySmoothCombatDisplacement(Time.deltaTime);
+            UpdateAnimatorParameters(Vector3.zero);
+            return;
+        }
+
+        moveInput = inputReader != null ? inputReader.MoveInput : Vector2.zero;
+
+        Vector3 horizontalVelocity = Vector3.zero;
+        bool isHighSpeedStep = false;
         if (isDodging)
+        {
             horizontalVelocity = ComputeDodgeVelocity();
+            isHighSpeedStep = true;
+        }
+        else if (pendingDisplacementTimer > 0f)
+        {
+            horizontalVelocity = ConsumeCombatDisplacementVelocity(Time.deltaTime);
+            isHighSpeedStep = true;
+        }
         else if (CanMove)
+        {
             horizontalVelocity = ComputeMovementVelocity();
+        }
 
         ComputeVerticalVelocity();
 
-        Vector3 finalVelocity = horizontalVelocity + (Vector3.up * verticalVelocity);
-        if (controller != null && controller.enabled)
-            controller.Move(finalVelocity * Time.deltaTime);
+        float dt = Time.deltaTime;
+        Vector3 horizontalStep = horizontalVelocity * dt;
+        if (isHighSpeedStep && horizontalStep.sqrMagnitude > 0.000001f)
+        {
+            horizontalStep = ClampHorizontalStepAgainstWalls(horizontalStep, out bool hitBlockingWall);
+            if (hitBlockingWall && horizontalStep.sqrMagnitude <= 0.000025f)
+            {
+                if (pendingDisplacementTimer > 0f)
+                {
+                    pendingDisplacementTimer = 0f;
+                }
+            }
+        }
 
-        ClampAboveGroundFloor();
+        Vector3 verticalStep = Vector3.up * (verticalVelocity * dt);
+        if (controller != null && controller.enabled)
+        {
+            controller.Move(horizontalStep + verticalStep);
+            EnforceArenaPlayableBounds();
+            isGroundedCached = controller.isGrounded;
+            if (isGroundedCached && (ArenaPlayableBounds.ActiveBounds == null || ArenaPlayableBounds.ActiveBounds.IsInsideBoundsXZ(transform.position)))
+            {
+                lastSafeGroundY = transform.position.y;
+                lastSafePosition = transform.position;
+            }
+        }
+
+        VerifyNotFallenIntoVoid();
         UpdateAnimatorParameters(horizontalVelocity);
     }
 
     private void LateUpdate()
     {
-        ClampAboveGroundFloor();
-
-        if (enableCameraAntiClip)
+        // Final zero-GC safety net: guarantees no external knockback, lunge, or physics push
+        // can ever leave the player outside the active ArenaPlayableBounds at end-of-frame.
+        if (ArenaPlayableBounds.ActiveBounds != null)
         {
-            ResolveCameraCollision();
+            EnforceArenaPlayableBounds();
         }
     }
 
     /// <summary>
-    /// Guarantees the player can NEVER fall through the map floor when hit or pushed by enemies!
+    /// Smoothly translates the player over a short duration (e.g., Melee Lunge or Counter Dash)
+    /// instead of snapping in a single frame.
     /// </summary>
-    private void ClampAboveGroundFloor()
+    public void StartCombatDisplacement(Vector3 worldDirection, float totalDistance, float duration)
+    {
+        worldDirection.y = 0f;
+        if (worldDirection.sqrMagnitude < 0.0001f || totalDistance <= 0.01f || duration <= 0.005f) return;
+
+        pendingDisplacementDir = worldDirection.normalized;
+        pendingDisplacementSpeed = totalDistance / duration;
+        pendingDisplacementTimer = duration;
+    }
+
+    public void CancelCombatDisplacement()
+    {
+        pendingDisplacementTimer = 0f;
+    }
+
+    private Vector3 ConsumeCombatDisplacementVelocity(float dt)
+    {
+        pendingDisplacementTimer -= dt;
+        if (pendingDisplacementTimer <= 0f)
+        {
+            pendingDisplacementTimer = 0f;
+            return Vector3.zero;
+        }
+
+        // Smooth ease-out curve so lunges feel weighty and stop cleanly
+        return pendingDisplacementDir * pendingDisplacementSpeed;
+    }
+
+    private void ApplySmoothCombatDisplacement(float dt)
+    {
+        if (pendingDisplacementTimer <= 0f || controller == null || !controller.enabled) return;
+        Vector3 vel = ConsumeCombatDisplacementVelocity(dt);
+        if (vel.sqrMagnitude > 0.0001f)
+        {
+            Vector3 step = ClampHorizontalStepAgainstWalls(vel * dt, out bool hitWall);
+            if (step.sqrMagnitude > 0.000001f)
+            {
+                controller.Move(step);
+            }
+            if (hitWall && step.sqrMagnitude <= 0.000025f)
+            {
+                pendingDisplacementTimer = 0f;
+            }
+            EnforceArenaPlayableBounds();
+        }
+    }
+
+    /// <summary>
+    /// Zero-GC forward Physics.CapsuleCastNonAlloc against solid environment/wall layers.
+    /// Clamps any fast horizontal movement step (Dash, Dodge, Melee Lunge, Counter Dash) strictly short of wall hits
+    /// so the player can NEVER clip or tunnel through thin walls or corners.
+    /// </summary>
+    private Vector3 ClampHorizontalStepAgainstWalls(Vector3 horizontalStep, out bool hitBlockingWall)
+    {
+        hitBlockingWall = false;
+        if (controller == null) return horizontalStep;
+
+        horizontalStep.y = 0f;
+        float stepDistance = horizontalStep.magnitude;
+        if (stepDistance <= 0.0001f) return Vector3.zero;
+
+        Vector3 dir = horizontalStep / stepDistance;
+
+        Vector3 scale = transform.lossyScale;
+        float horizScale = Mathf.Max(Mathf.Abs(scale.x), Mathf.Abs(scale.z));
+        float vertScale = Mathf.Abs(scale.y);
+        if (horizScale < 0.001f) horizScale = 1f;
+        if (vertScale < 0.001f) vertScale = 1f;
+
+        float radius = Mathf.Max(0.08f, controller.radius * horizScale);
+        float castRadius = Mathf.Max(0.05f, radius - 0.03f);
+        float height = Mathf.Max(radius * 2f, controller.height * vertScale);
+
+        Vector3 worldCenter = transform.TransformPoint(controller.center);
+        float halfHeight = height * 0.5f;
+        float bottomLift = Mathf.Max(controller.stepOffset * vertScale, 0.18f);
+        float bottomY = (worldCenter.y - halfHeight) + Mathf.Max(castRadius, bottomLift);
+        float topY = (worldCenter.y + halfHeight) - castRadius;
+        if (topY < bottomY)
+        {
+            topY = bottomY;
+        }
+
+        Vector3 pointBottom = new Vector3(worldCenter.x, bottomY, worldCenter.z);
+        Vector3 pointTop = new Vector3(worldCenter.x, topY, worldCenter.z);
+
+        float skin = Mathf.Max(0.02f, dashWallStopSkin);
+        float castDistance = stepDistance + skin;
+
+        int hitCount = Physics.CapsuleCastNonAlloc(
+            pointBottom,
+            pointTop,
+            castRadius,
+            dir,
+            dashWallHits,
+            castDistance,
+            dashWallLayers,
+            QueryTriggerInteraction.Ignore);
+
+        float closestWallDist = float.MaxValue;
+        for (int i = 0; i < hitCount; i++)
+        {
+            RaycastHit hit = dashWallHits[i];
+            Collider col = hit.collider;
+            if (col == null || col == controller) continue;
+            if (col.transform.IsChildOf(transform)) continue;
+            if (col.CompareTag("Player") || col.CompareTag("Enemy")) continue;
+
+            // Ignore walkable floors / gentle ramps; only walls and solid vertical obstacles block dashes
+            if (hit.normal.y >= wallNormalMaxY) continue;
+
+            // Ignore walls behind the dash direction so a player standing flush against a wall can freely dash away from it
+            if (Vector3.Dot(hit.normal, dir) >= -0.05f) continue;
+
+            if (hit.distance < closestWallDist)
+            {
+                closestWallDist = hit.distance;
+                hitBlockingWall = true;
+            }
+        }
+
+        if (!hitBlockingWall)
+        {
+            return horizontalStep;
+        }
+
+        float allowedDistance = Mathf.Max(0f, closestWallDist - skin);
+        return dir * Mathf.Min(stepDistance, allowedDistance);
+    }
+
+    /// <summary>
+    /// Enforces a hard XZ playable-arena bounds clamp when an ArenaPlayableBounds exists in the scene
+    /// (e.g., The Action classroom floor edges with a 0.5m inward margin) so NO dash, knockback, or lunge
+    /// can ever move the player outside the floor.
+    /// </summary>
+    private void EnforceArenaPlayableBounds()
+    {
+        ArenaPlayableBounds bounds = ArenaPlayableBounds.ActiveBounds;
+        if (bounds == null) return;
+
+        Vector3 currentPos = transform.position;
+        Vector3 clampedPos = bounds.ClampPositionXZ(currentPos, out bool wasClamped);
+        if (!wasClamped) return;
+
+        bool wasEnabled = controller != null && controller.enabled;
+        if (wasEnabled) controller.enabled = false;
+        transform.position = clampedPos;
+        if (wasEnabled) controller.enabled = true;
+
+        if (pendingDisplacementTimer > 0f)
+        {
+            pendingDisplacementTimer = 0f;
+        }
+    }
+
+    private void VerifyNotFallenIntoVoid()
     {
         if (!preventFallingThroughMap) return;
+        if (transform.position.y >= lastSafeGroundY - voidRescueDropThreshold) return;
 
-        if (transform.position.y < initialGroundY - floorHeightTolerance)
+        // Only rescue if there truly is no floor beneath the player (allows legitimate downhill ramps/stairs)
+        if (!Physics.Raycast(transform.position + Vector3.up * 0.5f, Vector3.down, 4.0f, groundSafetyLayers, QueryTriggerInteraction.Ignore))
         {
             bool wasEnabled = controller != null && controller.enabled;
             if (wasEnabled) controller.enabled = false;
 
-            Vector3 pos = transform.position;
-            pos.y = initialGroundY;
-            transform.position = pos;
+            Vector3 rescuePos = lastSafePosition;
+            rescuePos.y = lastSafeGroundY + 0.1f;
+            if (ArenaPlayableBounds.ActiveBounds != null)
+            {
+                rescuePos = ArenaPlayableBounds.ActiveBounds.ClampPositionXZ(rescuePos, out _);
+            }
+            transform.position = rescuePos;
+            verticalVelocity = 0f;
+            isDodging = false;
+            pendingDisplacementTimer = 0f;
 
             if (wasEnabled) controller.enabled = true;
-        }
-    }
-
-    private void ResolveCameraCollision()
-    {
-        if (cameraTransform == null)
-        {
-            if (Camera.main != null) cameraTransform = Camera.main.transform;
-            if (cameraTransform == null) return;
-        }
-
-        Vector3 pivotPos = transform.position + Vector3.up * cameraPivotHeight;
-        Vector3 camPos = cameraTransform.position;
-        Vector3 dirToCam = camPos - pivotPos;
-        float desiredDistance = dirToCam.magnitude;
-
-        if (desiredDistance < 0.05f) return;
-        dirToCam /= desiredDistance;
-
-        if (Physics.SphereCast(
-                pivotPos,
-                cameraCollisionRadius,
-                dirToCam,
-                out RaycastHit hit,
-                desiredDistance,
-                cameraCollisionLayers,
-                QueryTriggerInteraction.Ignore))
-        {
-            if (hit.collider.transform.root != transform.root &&
-                hit.collider.GetComponentInParent<EnemyController>() == null)
-            {
-                float safeDistance = Mathf.Max(minCameraDistance, hit.distance - cameraCollisionRadius * 0.5f);
-                cameraTransform.position = pivotPos + dirToCam * safeDistance;
-            }
         }
     }
 
     private void ComputeVerticalVelocity()
     {
         if (controller != null && controller.isGrounded)
-            verticalVelocity = -1.5f;
+        {
+            verticalVelocity = -2.0f;
+        }
         else
-            verticalVelocity = downwardForce;
+        {
+            verticalVelocity = Mathf.Max(maxFallSpeed, verticalVelocity + gravityAcceleration * Time.deltaTime);
+        }
     }
 
     private void UpdateAnimatorParameters(Vector3 currentWorldVelocity)
     {
         if (animator == null) return;
 
-        float inputMag = moveInput.magnitude;
-        float targetSpeed = (CanMove && !isDodging && inputMag >= 0.01f) ? inputMag : 0f;
+        float inputMag = Mathf.Clamp01(moveInput.magnitude);
+        float targetSpeed = (CanMove && !isDodging && inputMag >= 0.01f) ? (inputMag * moveSpeedMultiplier) : 0f;
 
         float targetX = 0f;
         float targetY = 0f;
@@ -350,52 +583,49 @@ public class PlayerMovement : MonoBehaviour
             targetY = Mathf.Abs(localDir.z) >= 0.01f ? localDir.z : 0f;
         }
 
+        float dt = Time.deltaTime;
         PlayerAnimID.SafeSetBool(animator, PlayerAnimID.IsMoving, IsMoving);
-            animator.SetFloat(PlayerAnimID.Speed, targetSpeed);
-        animator.SetFloat(PlayerAnimID.X, targetX);
-        animator.SetFloat(PlayerAnimID.Y, targetY);
+        PlayerAnimID.SafeSetFloat(animator, PlayerAnimID.Speed, targetSpeed, animatorMoveDampTime, dt);
+        PlayerAnimID.SafeSetFloat(animator, PlayerAnimID.X, targetX, animatorMoveDampTime, dt);
+        PlayerAnimID.SafeSetFloat(animator, PlayerAnimID.Y, targetY, animatorMoveDampTime, dt);
     }
 
     private Vector3 ComputeMovementVelocity()
     {
-        Vector3 inputDir = new Vector3(moveInput.x, 0f, moveInput.y).normalized;
-        if (inputDir.sqrMagnitude < 0.01f) return Vector3.zero;
+        float inputMag = Mathf.Clamp01(moveInput.magnitude);
+        if (inputMag < 0.01f) return Vector3.zero;
 
-        if (cameraTransform == null && Camera.main != null)
-            cameraTransform = Camera.main.transform;
+        Vector2 inputNorm = moveInput / inputMag;
 
-        Vector3 moveDir;
+        Vector3 camFwd = cameraTransform != null ? cameraTransform.forward : Vector3.forward;
+        Vector3 camRight = cameraTransform != null ? cameraTransform.right : Vector3.right;
+        camFwd.y = 0f;
+        camRight.y = 0f;
+        if (camFwd.sqrMagnitude > 0.0001f) camFwd.Normalize(); else camFwd = Vector3.forward;
+        if (camRight.sqrMagnitude > 0.0001f) camRight.Normalize(); else camRight = Vector3.right;
+
+        Vector3 moveDir = (camFwd * inputNorm.y + camRight * inputNorm.x);
+        if (moveDir.sqrMagnitude > 0.0001f) moveDir.Normalize();
 
         if (playerLockOn != null && playerLockOn.IsLockedOn && playerLockOn.CurrentTarget != null)
         {
             Vector3 dirToTarget = playerLockOn.CurrentTarget.position - transform.position;
             dirToTarget.y = 0f;
             if (dirToTarget.sqrMagnitude > 0.001f)
-                transform.rotation = Quaternion.Slerp(transform.rotation, Quaternion.LookRotation(dirToTarget), Time.deltaTime * 15f);
-
-            Vector3 camFwd = cameraTransform != null ? cameraTransform.forward : Vector3.forward;
-            Vector3 camRight = cameraTransform != null ? cameraTransform.right : Vector3.right;
-            camFwd.y = 0f; camRight.y = 0f;
-
-            moveDir = (camFwd.normalized * inputDir.z + camRight.normalized * inputDir.x).normalized;
-        }
-        else
-        {
-            Vector3 camFwd = cameraTransform != null ? cameraTransform.forward : Vector3.forward;
-            Vector3 camRight = cameraTransform != null ? cameraTransform.right : Vector3.right;
-            camFwd.y = 0f; camRight.y = 0f;
-
-            moveDir = (camFwd.normalized * inputDir.z + camRight.normalized * inputDir.x).normalized;
-
-            if (moveDir.sqrMagnitude > 0.001f)
             {
-                float targetAngle = Mathf.Atan2(moveDir.x, moveDir.z) * Mathf.Rad2Deg;
-                float angle = Mathf.SmoothDampAngle(transform.eulerAngles.y, targetAngle, ref currentVelocity, rotationSmoothTime);
-                transform.rotation = Quaternion.Euler(0f, angle, 0f);
+                float t = 1f - Mathf.Exp(-lockOnFacingSpeed * Time.deltaTime);
+                transform.rotation = Quaternion.Slerp(transform.rotation, Quaternion.LookRotation(dirToTarget), t);
             }
         }
+        else if (moveDir.sqrMagnitude > 0.001f)
+        {
+            float targetAngle = Mathf.Atan2(moveDir.x, moveDir.z) * Mathf.Rad2Deg;
+            float angle = Mathf.SmoothDampAngle(transform.eulerAngles.y, targetAngle, ref currentYawVelocity, rotationSmoothTime);
+            transform.rotation = Quaternion.Euler(0f, angle, 0f);
+        }
 
-        return moveDir * moveSpeed;
+        // Preserve analog stick magnitude so light stick tilts actually walk instead of foot-sliding at 100% run speed!
+        return moveDir * (moveSpeed * inputMag * moveSpeedMultiplier);
     }
 
     private Vector3 ComputeDodgeVelocity()
@@ -412,34 +642,48 @@ public class PlayerMovement : MonoBehaviour
         return dodgeDirection * dodgeSpeed;
     }
 
-    private void OnDodgePerformed(InputAction.CallbackContext context) => PerformDodge();
-
     public void PerformDodge()
     {
-        if (isDodging || cooldownTimer > 0f) return;
-        if (stateMachine != null && !stateMachine.CanTransitionTo(PlayerStateType.Dash)) return;
+        TryPerformDodge();
+    }
 
-        if (stamina != null && !stamina.TryConsumeStamina(dodgeStaminaCost)) return;
+    /// <summary>
+    /// Immediately terminates an active dodge (e.g. when Dash transitions directly into Counter-Riposte).
+    /// </summary>
+    public void CancelDodge()
+    {
+        if (!isDodging) return;
+        isDodging = false;
+        dodgeTimer = 0f;
+        cooldownTimer = Mathf.Max(cooldownTimer, dodgeCooldown);
+    }
 
-        if (stateMachine != null && !stateMachine.TryTransitionTo(PlayerStateType.Dash)) return;
+    public bool TryPerformDodge()
+    {
+        if (isDodging || cooldownTimer > 0f) return false;
+        if (Time.timeScale <= 0.01f) return false;
+        if (!CursorFocusService.IsGameplayInputAllowed) return false;
+        if (playerHealth != null && playerHealth.IsDead) return false;
+        if (stateMachine != null && !stateMachine.CanTransitionTo(PlayerStateType.Dash)) return false;
 
-        if (playerCombat == null) playerCombat = GetComponent<PlayerCombat>();
-        if (playerCombat != null && (playerCombat.IsAttacking || playerCombat.IsUsingSkill))
+        if (stamina != null && !stamina.HasEnoughStamina(dodgeStaminaCost)) return false;
+        if (stateMachine != null && !stateMachine.TryTransitionTo(PlayerStateType.Dash)) return false;
+        if (stamina != null) stamina.TryConsumeStamina(dodgeStaminaCost);
+
+        pendingDisplacementTimer = 0f;
+
+        Vector2 currentMove = inputReader != null ? inputReader.MoveInput : moveInput;
+        if (currentMove.sqrMagnitude > 0.01f)
         {
-            playerCombat.CancelCombat();
-        }
-
-        if (cameraTransform == null && Camera.main != null)
-            cameraTransform = Camera.main.transform;
-
-        Vector3 inputDir = new Vector3(moveInput.x, 0f, moveInput.y).normalized;
-        if (inputDir.sqrMagnitude > 0.01f)
-        {
+            Vector2 norm = currentMove.normalized;
             Vector3 camFwd = cameraTransform != null ? cameraTransform.forward : Vector3.forward;
             Vector3 camRight = cameraTransform != null ? cameraTransform.right : Vector3.right;
-            camFwd.y = 0f; camRight.y = 0f;
+            camFwd.y = 0f;
+            camRight.y = 0f;
+            if (camFwd.sqrMagnitude > 0.0001f) camFwd.Normalize(); else camFwd = Vector3.forward;
+            if (camRight.sqrMagnitude > 0.0001f) camRight.Normalize(); else camRight = Vector3.right;
 
-            dodgeDirection = (camFwd.normalized * inputDir.z + camRight.normalized * inputDir.x).normalized;
+            dodgeDirection = (camFwd * norm.y + camRight * norm.x).normalized;
             transform.rotation = Quaternion.LookRotation(dodgeDirection);
         }
         else
@@ -450,8 +694,12 @@ public class PlayerMovement : MonoBehaviour
         isDodging = true;
         dodgeTimer = dodgeDuration;
 
+        AudioManager.PlaySFX(AudioKeys.Combat_Dodge, transform.position);
+
         if (animator != null)
-            animator.SetTrigger(PlayerAnimID.Dodge);
+            PlayerAnimID.SafeSetTrigger(animator, PlayerAnimID.Dodge);
+
+        return true;
     }
 
     public void SetExternalInvincible(bool invincible)
@@ -462,12 +710,19 @@ public class PlayerMovement : MonoBehaviour
     public void WarpToPositionAndLookAt(Vector3 targetPosition, Vector3 lookAtWorldPoint)
     {
         isDodging = false;
+        pendingDisplacementTimer = 0f;
 
         bool wasEnabled = controller != null && controller.enabled;
         if (wasEnabled) controller.enabled = false;
 
+        if (ArenaPlayableBounds.ActiveBounds != null)
+        {
+            targetPosition = ArenaPlayableBounds.ActiveBounds.ClampPositionXZ(targetPosition, out _);
+        }
+
         transform.position = targetPosition;
-        initialGroundY = targetPosition.y;
+        lastSafeGroundY = targetPosition.y;
+        lastSafePosition = targetPosition;
 
         Vector3 lookDir = lookAtWorldPoint - targetPosition;
         lookDir.y = 0f;
@@ -479,42 +734,3 @@ public class PlayerMovement : MonoBehaviour
         if (wasEnabled) controller.enabled = true;
     }
 }
-
-
-/* ============================================================================
- * คำอธิบายการทำงานของโค้ดและฟังก์ชันทั้งหมดใน PlayerMovement.cs
- * (ส่วนนี้เป็น Comment ล้วน 100% — คอมไพเลอร์และระบบเกมจะไม่นำไปรันเด็ดขาด)
- * ============================================================================
- *
- * 1. Awake() & IgnoreSelfCollisions()
- *    - ดึงคอมโพเนนต์ CharacterController, PlayerStamina, PlayerLockOn, PlayerCombat
- *    - ซิงก์ความเร็วการเดิน (moveSpeed) และส่วนลด Stamina ตอนกลิ้งหลบจาก GameProgressionManager
- *    - บันทึกความสูงระดับพื้นสนามเริ่มต้น (initialGroundY) สำหรับใช้ป้องกันตัวละครตกแมพ
- *    - สั่ง Physics.IgnoreCollision ไม่ให้ CharacterController ชนกับ Collider ลูกของตัวเอง
- *
- * 2. Update() & ComputeMovementVelocity()
- *    - อ่านค่าปุ่มเดิน WASD / ลูกศร / จอยเกม และคำนวณทิศทางการเดินอ้างอิงตามมุมกล้องหลัก
- *    - หากล็อกเป้าศัตรูอยู่ (PlayerLockOn) ตัวละครจะหันหน้าหาศัตรูพร้อมเดินสเตรฟซ้าย-ขวาได้
- *    - หากไม่ได้ล็อกเป้า ตัวละครจะหมุนตัวไปตามทิศทางที่เดินอย่างสมูทด้วย SmoothDampAngle
- *
- * 3. PerformDodge() & ComputeDodgeVelocity()
- *    - เมื่อกดปุ่ม Left Shift หรือ Space จะหักค่า Stamina และพุ่งตัวหลบ (Dodge) ไปตามทิศทางที่กด
- *    - เปิดสถานะอมตะชั่วคราว (IsInvincible / I-Frame) ตามเวลา iFrameDuration และสามารถกดกลิ้งเพื่อยกเลิกท่าโจมตีได้ทันที
- *
- * 4. ClampAboveGroundFloor() (ระบบป้องกันตัวละครจมพื้น/ตกแมพเวลามอนตี)
- *    - ทำงานทั้งใน Update() และ LateUpdate()
- *    - ตรวจสอบทุกเฟรมว่าค่าความสูงแกน Y ของตัวละครต่ำกว่าระดับพื้นเริ่มต้น (initialGroundY - floorHeightTolerance) หรือไม่
- *    - หากโดนมอนสเตอร์กระแทกหรือฟันจนกดตัวละครจมลงไปใต้พื้น ระบบจะดึงตัวละครกลับขึ้นมาบนระดับพื้นทันที ไม่ให้ตกแมพเด็ดขาด
- *
- * 5. LateUpdate() & ResolveCameraCollision() (ระบบกันกล้องทะลุกำแพง/ฉาก)
- *    - ทำงานเป็นลำดับสุดท้ายหลังจาก Cinemachine อัปเดตตำแหน่งกล้องเสร็จแล้ว ([DefaultExecutionOrder(2000)])
- *    - ยิง Physics.SphereCast จากระดับไหล่ผู้เล่น (cameraPivotHeight) ไปยังตำแหน่งกล้อง
- *    - หากมีกำแพงหรือฉากขวางกั้น จะดึงกล้องเข้ามาด้านหน้ากำแพงทันทีโดยไม่ชนตัวผู้เล่นหรือมอนสเตอร์
- *
- * 6. WarpToPositionAndLookAt()
- *    - ปิด CharacterController ชั่วคราวก่อนย้ายตำแหน่งตัวละคร (เช่น ตอนเริ่มด่านหรือวาร์ปตำแหน่ง) แล้วเปิดใหม่
- *
- * 7. ActivateSelectedCharacterVisualModel() (ระบบสลับโมเดล 3 ตัวละครในฉากต่อสู้)
- *    - หากลากโมเดล 3 ตัวละครใส่ในอาร์เรย์ characterVisualModels (0=Hikari, 1=Akane, 2=Shiro)
- *      ระบบจะเปิดโมเดลตัวที่เลือกจากหน้า Hub และผูก Animator ของโมเดลนั้นให้อัตโนมัติ (หากเว้นว่างไว้จะใช้โมเดลหลักตัวเดิม)
- * ============================================================================ */
